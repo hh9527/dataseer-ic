@@ -41,19 +41,7 @@ mise exec -- just run 10924
 
 ## 考核
 
-另开终端，在仓库根目录运行 `mise exec -- just run-tester 10924` 启动考官服务。下列命令可在已激活 mise 的终端执行，也可加上 `mise exec --` 前缀。
-
-题库在独立的 `exam` 子模块中维护，本仓的考官命令统一转调 `exam/justfile`，并显式传入伞仓的部署根目录。题目一题一份，原有分析卷在 `exam/questions/T1/`，扩展卷在 `A1`–`C1` 子目录；考官的职责、流程、澄清规则与记录表见 `exam/考官须知.md`。
-
-```sh
-just list                                  # 题号 / 类型 / 难度 / 追问步数 / 标题
-just new-session 10924 --clear             # 新建会话并清空考生工作区
-just ask 10924 --opening                   # 发定稿开场白
-just ask 10924 --question T1-001             # 发题面（自动加「任务 T1-001：」）
-just ask 10924 --question T1-016 --step 2   # 递进题的第二步追问
-just submit 10924 --select "1;2"           # 澄清；多问题按分号分段
-just wait 10924                            # 上一轮没结束，继续等
-```
+考官在 DSH 中使用 `@local/dsh-plugin-exam`。题库由 `exam` 子模块维护，考务纪律和澄清规则见 [考官须知](exam/考官须知.md)。
 
 配套数据由测评子模块生成，读取选定模型版本发布的 JSON 契约：
 
