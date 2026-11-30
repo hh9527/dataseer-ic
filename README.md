@@ -41,6 +41,8 @@ mise exec -- just run 10924
 
 ## 考核
 
+用 `mise exec -- just run-exam 10922` 在前台启动考官 DSH。其 Web profile、运行状态和登录 URL 保存在 `.deploy/exam/10922/dsh`，运行时使用与考生 DSH 相同的版本和仓库补丁。启动后可用 `touch .deploy/exam/10922/dsh/.ctrl` 重启。
+
 考官在 DSH 中使用 `@local/dsh-plugin-exam`。题库由 `exam` 子模块维护，考务纪律和澄清规则见 [考官须知](exam/考官须知.md)。
 
 配套数据由测评子模块生成，读取选定模型版本发布的 JSON 契约：

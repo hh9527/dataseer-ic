@@ -13,7 +13,7 @@ const TMP=process.env.TMPDIR||path.join(homedir(),'.cache/tmp');
 fs.mkdirSync(TMP,{recursive:true});
 
 function writeRelease(dari,version,fs,path){
- for(const [name,entry]of [['dsh-plugin-dari','lib/index.mjs'],['dsh-plugin-dari-client','lib/client.mjs']]){
+ for(const [name,entry]of [['dsh-plugin-dari','lib/index.mjs'],['dsh-plugin-dari-client','lib/client.mjs'],['dsh-plugin-exam','lib/index.mjs']]){
   const dir=path.join(dari,'dist',name);
   fs.mkdirSync(path.dirname(path.join(dir,entry)),{recursive:true});
   fs.writeFileSync(path.join(dir,entry),'// '+version+'\n');
@@ -166,6 +166,7 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
    assert.equal(fs.readFileSync(path.join(target,'db.sqlite'),'utf8'),'database');
    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'db.sqlite.json'))),metadata);
    const deployed = JSON.parse(fs.readFileSync(path.join(target,'demo-ws/dari.json')));
+   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'../exam_ws/dari.json'))),deployed);
    assert.equal(deployed.dataFile,path.join(target,'db.sqlite'));
    assert.equal(deployed.model,path.join(target,'ic-model.wasm'));
    assert.equal(fs.readFileSync(deployed.model,'utf8'),'fresh model');
@@ -229,5 +230,24 @@ test('only touching .ctrl restarts the isolated fake runtime',{skip:!realWatcher
    try{process.kill(-child.pid,'SIGTERM');}catch{}
    await new Promise(r=>setTimeout(r,300));try{process.kill(-child.pid,'SIGKILL');}catch{}
   }
+ }finally{f.cleanup();}
+});
+
+
+test('run-exam starts the examiner profile with the shared patched runtime',()=>{
+ const f=fixture();try{
+  const scripts=path.join(f.repo,'scripts');
+  fs.mkdirSync(scripts);
+  fs.copyFileSync(path.join(REPO,'scripts/capture-token.mjs'),path.join(scripts,'capture-token.mjs'));
+  success(f.invoke(['run-exam','10922']));
+  const target=f.target('10922',path.join(f.repo,'.deploy/exam'));
+  assert.deepEqual(manifest(target).dsh.profile.bundles,['@deepseek-ai/dsh-web-app','@local/dsh-plugin-exam']);
+  assert.equal(fs.realpathSync(path.join(target,'profiles/web/node_modules/@local/dsh-plugin-exam')),path.join(f.dari,'dist/dsh-plugin-exam'));
+  for(const file of fs.readdirSync(path.join(f.repo,'runtime/patches'))){
+   assert.deepEqual(fs.readFileSync(path.join(target,'runtime/patches',file)),fs.readFileSync(path.join(f.repo,'runtime/patches',file)));
+  }
+  const calls=readCalls(f.log);
+  assert(calls.some(call=>call.cmd==='watchexec'&&call.args.includes(path.join(target,'.ctrl'))));
+  assert(calls.some(call=>call.home===target&&call.args.join(' ')==='web --port 10922'));
  }finally{f.cleanup();}
 });
