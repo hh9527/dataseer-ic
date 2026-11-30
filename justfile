@@ -362,10 +362,6 @@ install-profile deploy_port:
 test-install:
     node --test tests/install-profile.test.mjs
 
-# 隔离核验测评转调、参数与路径，不启动考官或 DSH 服务。
-test-exam:
-    node --test tests/exam-delegation.test.mjs
-
 # ── 运行 ────────────────────────────────────────────────────────────────────────
 [positional-arguments]
 run deploy_port:
@@ -373,11 +369,6 @@ run deploy_port:
     set -euo pipefail
     D="$PWD/.deploy/$1/dsh"
     "$D/run.sh" 2>&1 | tee >(node "$PWD/scripts/capture-token.mjs" "$D/token")
-
-# 跟着 token 文件运行考官服务，状态目录由伞仓显式传入。
-[positional-arguments]
-run-tester port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} run-tester "$@"
 
 # IC 测评数据由 exam submodule 生成，结构来自选定模型版本的 JSON 契约。
 [positional-arguments]
@@ -403,29 +394,3 @@ generate-data port *args:
     mv -f -- "$staging/generated/icloud.sqlite" "$DATA_DIR/db.sqlite"
     mv -f -- "$staging/generated/db.sqlite.json" "$DATA_DIR/db.sqlite.json"
     printf '%s\n' "$DATA_DIR/db.sqlite" "$DATA_DIR/db.sqlite.json"
-
-# ── 测评转调 ──────────────────────────────────────────────────────────────────
-# 业务参数和行为由 exam/justfile 维护，本仓只固定部署上下文。
-[positional-arguments]
-list *args:
-    just --justfile "$PWD/exam/justfile" list "$@"
-
-[positional-arguments]
-new-session port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} new-session "$@"
-
-[positional-arguments]
-ask port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} ask "$@"
-
-[positional-arguments]
-submit port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} submit "$@"
-
-[positional-arguments]
-approve port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} approve "$@"
-
-[positional-arguments]
-wait port *args:
-    just --justfile "$PWD/exam/justfile" --set deploy_root {{quote(exam_deploy_root)}} wait "$@"
