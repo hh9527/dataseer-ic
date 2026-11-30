@@ -86,17 +86,22 @@ deploy deploy_port model="" data="":
         throw Error('数据库摘要或截至时刻不匹配：' + source);
       }
       const workspace = join(directory, 'demo-ws');
+      const examWorkspace = resolve(directory, "../exam_ws");
       mkdirSync(workspace, { recursive: true });
+      mkdirSync(examWorkspace, { recursive: true });
       const config = { version: 1, domain, model: resolve(directory, 'ic-model.wasm'), dataFile: resolve(directory, 'db.sqlite') };
       writeFileSync(join(staging, 'db.sqlite.json'), JSON.stringify(metadata, null, 2) + '\n');
       copyFileSync(model, join(staging, 'ic-model.wasm'));
-      writeFileSync(join(staging, 'dari.json'), JSON.stringify(config, null, 2) + '\n');
+      const configText = JSON.stringify(config, null, 2) + '\n';
+      writeFileSync(join(staging, 'dari.json'), configText);
+      writeFileSync(join(staging, 'exam-dari.json'), configText);
       if (needsCopy) {
         renameSync(copy, config.dataFile);
         renameSync(join(staging, 'db.sqlite.json'), config.dataFile + '.json');
       }
       renameSync(join(staging, 'ic-model.wasm'), config.model);
       renameSync(join(staging, 'dari.json'), join(workspace, 'dari.json'));
+      renameSync(join(staging, 'exam-dari.json'), join(examWorkspace, 'dari.json'));
     } finally {
       rmSync(staging, { recursive: true, force: true });
     }
@@ -106,12 +111,18 @@ deploy deploy_port model="" data="":
 # 安装已构建的发布目录到完整 Web profile，包含主 Agent 文件工具。
 # 端口必须显式给出：just install-profile 10924
 [positional-arguments]
-install-profile deploy_port:
+install-profile deploy_port role="candidate":
     #!/usr/bin/env bash
     set -euo pipefail
     DEPLOY_PORT="$1"
     [[ "$DEPLOY_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( DEPLOY_PORT <= 65535 )) || { printf 'install-profile: port 必须是 1..65535 的整数\n' >&2; exit 1; }
     DEPLOY_ROOT="${DEPLOY_ROOT:-$PWD/.deploy}"
+    ROLE="$2"
+    case "$ROLE" in
+      candidate) ;;
+      exam) DEPLOY_ROOT="$DEPLOY_ROOT/exam" ;;
+      *) printf 'install-profile: role 须为 candidate 或 exam\n' >&2; exit 1 ;;
+    esac
     export INSTALL_PORT="$DEPLOY_PORT"
     export DSH_PROFILE="${DSH_PROFILE:-web}"
     export DSH_HOME="$DEPLOY_ROOT/$DEPLOY_PORT/dsh"
@@ -157,21 +168,28 @@ install-profile deploy_port:
     # 发布目录由 just build-dsh-dari 生成；安装只负责复制与接线。
     DARI_REPO="${DARI_REPO:-$REPO_DIR/vendors/dari}"
     DIST_DIR="$DARI_REPO/dist"
-    [ -f "$DIST_DIR/dsh-plugin-dari/package.json" ] || fail "缺少发布目录 $DIST_DIR/dsh-plugin-dari，先运行 just build-dsh-dari"
-    [ -f "$DIST_DIR/dsh-plugin-dari-client/package.json" ] || fail "缺少发布目录 $DIST_DIR/dsh-plugin-dari-client，先运行 just build-dsh-dari"
-    CLIENT_PACKAGE='@local/dsh-plugin-dari-client'
-    PRESET_PACKAGE='@local/dsh-preset-dari'
-    CLIENT_DIR="$DSH_HOME/packages/dsh-plugin-dari-client"
-    PRESET_DIR="$DSH_HOME/packages/dsh-preset-dari"
-    rm -rf "$PACKAGE_DIR" "$CLIENT_DIR"
-    mkdir -p "$DSH_HOME/packages"
-    rm -rf "$PACKAGE_DIR"
-    cp -R "$DIST_DIR/dsh-plugin-dari" "$PACKAGE_DIR"
-    rm -rf "$DSH_HOME/dari"
-    cp -R "$DIST_DIR/dari" "$DSH_HOME/dari"
-    cp -R "$DIST_DIR/dsh-plugin-dari-client" "$CLIENT_DIR"
-    rm -rf "$PRESET_DIR"
-    cp -R "$DARI_REPO/packages/dsh/dsh-preset-dari" "$PRESET_DIR"
+    if [ "$ROLE" = exam ]; then
+      PACKAGE='@local/dsh-plugin-exam'
+      PACKAGE_DIR="$DIST_DIR/dsh-plugin-exam"
+      [ -f "$PACKAGE_DIR/package.json" ] || fail '缺少考官插件，先运行 just build-dsh-dari'
+    else
+      [ -f "$DIST_DIR/dsh-plugin-dari/package.json" ] || fail "缺少发布目录 $DIST_DIR/dsh-plugin-dari，先运行 just build-dsh-dari"
+      [ -f "$DIST_DIR/dsh-plugin-dari-client/package.json" ] || fail "缺少发布目录 $DIST_DIR/dsh-plugin-dari-client，先运行 just build-dsh-dari"
+      CLIENT_PACKAGE='@local/dsh-plugin-dari-client'
+      PRESET_PACKAGE='@local/dsh-preset-dari'
+      CLIENT_DIR="$DSH_HOME/packages/dsh-plugin-dari-client"
+      PRESET_DIR="$DSH_HOME/packages/dsh-preset-dari"
+      rm -rf "$PACKAGE_DIR" "$CLIENT_DIR"
+      mkdir -p "$DSH_HOME/packages"
+      rm -rf "$PACKAGE_DIR"
+      cp -R "$DIST_DIR/dsh-plugin-dari" "$PACKAGE_DIR"
+      rm -rf "$DSH_HOME/dari"
+      cp -R "$DIST_DIR/dari" "$DSH_HOME/dari"
+      cp -R "$DIST_DIR/dsh-plugin-dari-client" "$CLIENT_DIR"
+      rm -rf "$PRESET_DIR"
+      cp -R "$DARI_REPO/packages/dsh/dsh-preset-dari" "$PRESET_DIR"
+
+    fi
 
     # ── 1b. runtime：锁定 dsh 及其依赖版本 ──────────────────────────────────────
     # runtime/pnpm-lock.yaml 固定全部解析结果；适配器的本地补丁以 pnpm patch 形式
@@ -203,92 +221,31 @@ install-profile deploy_port:
       cat "$tmp" > "$PATCH_FILE"; rm -f "$tmp"
     fi
 
-    # ── 2b. bundles：OKS profile 是 Web 形态（base + web-app）──────────────────────
-    # Web profile 提供宿主附件展示与 agent-preset-registry。
-    if MANIFEST="$MANIFEST" node --input-type=module -e '
-      import { readFileSync } from "node:fs";
-      const manifest = JSON.parse(readFileSync(process.env.MANIFEST, "utf8"));
-      process.exit((manifest.dsh?.profile?.bundles ?? []).includes("@deepseek-ai/dsh-web-app") ? 0 : 1);
-    '; then
-      say "bundles 已含 @deepseek-ai/dsh-web-app"
-    else
-      say "把 @deepseek-ai/dsh-web-app 加进 bundles"
-      MANIFEST="$MANIFEST" node --input-type=module -e '
-        import { readFileSync, writeFileSync } from "node:fs";
-        const file = process.env.MANIFEST;
-        const manifest = JSON.parse(readFileSync(file, "utf8"));
-        const profile = manifest.dsh?.profile ?? {};
-        const bundles = [...(profile.bundles ?? []), "@deepseek-ai/dsh-web-app"];
-        manifest.dsh = { ...(manifest.dsh ?? {}), profile: { ...profile, bundles } };
-        writeFileSync(file, `${JSON.stringify(manifest, undefined, 2)}\n`, { mode: 0o600 });
-      ' || fail "写 $MANIFEST 失败"
-    fi
-    # 客户端能力包必须进 bundles：客户端模块只扫描 profile 层的 loader entry，
-    # preset 里挂载的插件不会被发现。
-    if MANIFEST="$MANIFEST" CLIENT_PACKAGE="$CLIENT_PACKAGE" node --input-type=module -e '
-      import { readFileSync } from "node:fs";
-      const manifest = JSON.parse(readFileSync(process.env.MANIFEST, "utf8"));
-      process.exit((manifest.dsh?.profile?.bundles ?? []).includes(process.env.CLIENT_PACKAGE) ? 0 : 1);
-    '; then
-      say "bundles 已含 $CLIENT_PACKAGE"
-    else
-      say "把 $CLIENT_PACKAGE 加进 bundles"
-      MANIFEST="$MANIFEST" CLIENT_PACKAGE="$CLIENT_PACKAGE" node --input-type=module -e '
-        import { readFileSync, writeFileSync } from "node:fs";
-        const file = process.env.MANIFEST;
-        const manifest = JSON.parse(readFileSync(file, "utf8"));
-        const profile = manifest.dsh?.profile ?? {};
-        const bundles = [...(profile.bundles ?? []), process.env.CLIENT_PACKAGE];
-        manifest.dsh = { ...(manifest.dsh ?? {}), profile: { ...profile, bundles } };
-        writeFileSync(file, `${JSON.stringify(manifest, undefined, 2)}\n`, { mode: 0o600 });
-      ' || fail "写 $MANIFEST 失败"
-    fi
-
-    # preset 组合包必须进 bundles：它的 cordis.patch.yml 定义 preset 与默认选择。
-    if MANIFEST="$MANIFEST" PRESET_PACKAGE="$PRESET_PACKAGE" node --input-type=module -e '
-      import { readFileSync } from "node:fs";
-      const manifest = JSON.parse(readFileSync(process.env.MANIFEST, "utf8"));
-      process.exit((manifest.dsh?.profile?.bundles ?? []).includes(process.env.PRESET_PACKAGE) ? 0 : 1);
-    '; then
-      say "bundles 已含 $PRESET_PACKAGE"
-    else
-      say "把 $PRESET_PACKAGE 加进 bundles"
-      MANIFEST="$MANIFEST" PRESET_PACKAGE="$PRESET_PACKAGE" node --input-type=module -e '
-        import { readFileSync, writeFileSync } from "node:fs";
-        const file = process.env.MANIFEST;
-        const manifest = JSON.parse(readFileSync(file, "utf8"));
-        const profile = manifest.dsh?.profile ?? {};
-        const bundles = [...(profile.bundles ?? []), process.env.PRESET_PACKAGE];
-        manifest.dsh = { ...(manifest.dsh ?? {}), profile: { ...profile, bundles } };
-        writeFileSync(file, `${JSON.stringify(manifest, undefined, 2)}\n`, { mode: 0o600 });
-      ' || fail "写 $MANIFEST 失败"
-    fi
-
-    # ── 3. 依赖 ──────────────────────────────────────────────────────────────────
-    # 先写依赖、再 install：install 在跑之前就把这份清单读成 before，reconcile 因此不会把这个
-    # 带 dsh.bundle 的包自动升成 profile bundle 层。
-    say "把 $PACKAGE 和 $CLIENT_PACKAGE 链接到发布目录"
-    MANIFEST="$MANIFEST" PACKAGE="$PACKAGE" PACKAGE_DIR="$PACKAGE_DIR" CLIENT_PACKAGE="$CLIENT_PACKAGE" CLIENT_DIR="$CLIENT_DIR" PRESET_PACKAGE="$PRESET_PACKAGE" PRESET_DIR="$PRESET_DIR" node --input-type=module <<'JS'
-    import {readFileSync,writeFileSync} from 'node:fs';
-    const file=process.env.MANIFEST;
-    const manifest=JSON.parse(readFileSync(file,'utf8'));
-    manifest.dependencies={
-      ...(manifest.dependencies??{}),
-      [process.env.PACKAGE]:`link:${process.env.PACKAGE_DIR}`,
-      [process.env.CLIENT_PACKAGE]:`link:${process.env.CLIENT_DIR}`,
-      [process.env.PRESET_PACKAGE]:`link:${process.env.PRESET_DIR}`,
-    };
-    writeFileSync(file,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
+    MANIFEST="$MANIFEST" PACKAGE="$PACKAGE" PACKAGE_DIR="$PACKAGE_DIR" CLIENT_PACKAGE="${CLIENT_PACKAGE:-}" CLIENT_DIR="${CLIENT_DIR:-}" PRESET_PACKAGE="${PRESET_PACKAGE:-}" PRESET_DIR="${PRESET_DIR:-}" ROLE="$ROLE" node --input-type=module <<'JS'
+    import {readFileSync, writeFileSync} from 'node:fs';
+    const {MANIFEST: file, PACKAGE, PACKAGE_DIR, CLIENT_PACKAGE, CLIENT_DIR, PRESET_PACKAGE, PRESET_DIR, ROLE} = process.env;
+    const manifest = JSON.parse(readFileSync(file, 'utf8'));
+    const profile = manifest.dsh?.profile ?? {};
+    const plugins = ROLE === 'exam'
+      ? [[PACKAGE, PACKAGE_DIR]]
+      : [[PACKAGE, PACKAGE_DIR], [CLIENT_PACKAGE, CLIENT_DIR], [PRESET_PACKAGE, PRESET_DIR]];
+    const bundles = new Set(profile.bundles ?? []);
+    bundles.add('@deepseek-ai/dsh-web-app');
+    for (const [name, directory] of plugins) {
+      (manifest.dependencies ??= {})[name] = 'link:' + directory;
+      if (ROLE === 'exam' || name !== PACKAGE) bundles.add(name);
+    }
+    manifest.dsh = {...manifest.dsh, profile: {...profile, bundles: [...bundles]}};
+    writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n', {mode: 0o600});
     JS
 
-    # ── 4. 链接 ──────────────────────────────────────────────────────────────────
     say "安装 profile $PROFILE 的依赖"
     DSH_HOME="$DSH_HOME_DIR" "${DSH_ARR[@]}" plugin --profile "$PROFILE" install \
       || fail "profile $PROFILE 的依赖安装失败"
     [ -f "$PROFILE_DIR/node_modules/$PACKAGE/package.json" ] || fail '插件链接未就位'
-    [ -f "$PROFILE_DIR/node_modules/$CLIENT_PACKAGE/package.json" ] || fail '客户端包链接未就位'
-
-    # preset 由 @local/dsh-preset-dari 包提供（dsh.bundle.patch），部署不再生成 YAML。
+    if [ "$ROLE" = candidate ]; then
+      [ -f "$PROFILE_DIR/node_modules/$CLIENT_PACKAGE/package.json" ] || fail '客户端包链接未就位'
+    fi
 
     # ── 9. 模型流式工具入参损坏的重试 ───────────────────────────────────────────
     # 提供方偶发下发非法 JSON 的工具入参（MALFORMED_RESPONSE）；默认重试码不含它，
@@ -314,12 +271,12 @@ install-profile deploy_port:
     YAML
     fi
 
-    say "profile $PROFILE 已注册 preset $PATCH_ID"
+    if [ "$ROLE" = candidate ]; then say "profile $PROFILE 已注册 preset $PATCH_ID"; fi
     say "  profile 目录：$PROFILE_DIR"
     say "  插件链接：$PROFILE_DIR/node_modules/$PACKAGE -> $PACKAGE_DIR"
 
     # 注册的是 preset；profile 的 bundle 层里若也有本包，全局那行会跟着一起生效。
-    if MANIFEST="$MANIFEST" PACKAGE="$PACKAGE" node --input-type=module -e '
+    if [ "$ROLE" = candidate ] && MANIFEST="$MANIFEST" PACKAGE="$PACKAGE" node --input-type=module -e '
       import { readFileSync } from "node:fs";
       const manifest = JSON.parse(readFileSync(process.env.MANIFEST, "utf8"));
       process.exit((manifest.dsh?.profile?.bundles ?? []).includes(process.env.PACKAGE) ? 0 : 1);
@@ -367,7 +324,18 @@ test-install:
 run deploy_port:
     #!/usr/bin/env bash
     set -euo pipefail
-    D="$PWD/.deploy/$1/dsh"
+    D={{quote(exam_deploy_root)}}/"$1/dsh"
+    "$D/run.sh" 2>&1 | tee >(node "$PWD/scripts/capture-token.mjs" "$D/token")
+
+# 安装并前台运行独立的考官 DSH。
+[positional-arguments]
+run-exam port:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 )) || { printf 'run-exam: port 必须是 1..65535 的整数\n' >&2; exit 1; }
+    just build-dsh-dari
+    just install-profile "$1" exam
+    D={{quote(exam_deploy_root)}}/"exam/$1/dsh"
     "$D/run.sh" 2>&1 | tee >(node "$PWD/scripts/capture-token.mjs" "$D/token")
 
 # IC 测评数据由 exam submodule 生成，结构来自选定模型版本的 JSON 契约。
