@@ -14,7 +14,7 @@
 | 枚举变体 | 类型作用域内的 PascalCase | `ic::AlarmSeverity::Critical` |
 | 关系 | 公开命名空间内的 snake_case，按声明端点方向命名 | `ic::server_belongs_to_tenant` |
 
-来源与行类型分别发布，例如 `ic::SERVER_DEVICE: Dataset(ServerDevice)`。`from` 接收来源常量，`cast_as` 接收目标类型。维度和度量在源码中通过查询绑定访问，知识详情通过 `ic::SERVER_DEVICE::ip_address` 定位。公开名称在模型声明中确定，转换注册通过数据集身份引用来源。
+来源与行类型分别发布，例如 `ic::SERVER_DEVICE: Dataset(ic::ServerDevice)`。查询计划证明有上界时，结果可以是 `BoundedTable(ic::ServerDevice)`。`from` 接收来源常量，`cast_as` 接收目标类型。维度和度量在源码中通过查询绑定访问，知识详情通过行类型限定的 `ic::ServerDevice::ip_address` 定位。公开名称在模型声明中确定，转换注册通过数据集身份引用来源。
 
 身份类型的名称表达其业务范围。网络设备用 `NetworkDeviceById`，跨域公共身份用 `DeviceById`。存储设备的 ID 与序列号归入同一个业务实体。度量名称结合业务定义区分记录计数、实体去重计数和非空观测计数。关系声明使用一致的业务动词，反向遍历沿用同一个关系符号。涉及关联谓词、基数或统计总体的改动须有独立的业务依据。
 
