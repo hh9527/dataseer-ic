@@ -229,7 +229,7 @@ install-profile deploy_port role="candidate":
     const plugins = ROLE === 'exam'
       ? [[PACKAGE, PACKAGE_DIR]]
       : [[PACKAGE, PACKAGE_DIR], [CLIENT_PACKAGE, CLIENT_DIR], [PRESET_PACKAGE, PRESET_DIR]];
-    const bundles = new Set(profile.bundles ?? []);
+    const bundles = new Set(ROLE === 'candidate' ? ['@deepseek-ai/dsh-base'] : profile.bundles ?? []);
     bundles.add('@deepseek-ai/dsh-web-app');
     for (const [name, directory] of plugins) {
       (manifest.dependencies ??= {})[name] = 'link:' + directory;
@@ -238,6 +238,19 @@ install-profile deploy_port role="candidate":
     manifest.dsh = {...manifest.dsh, profile: {...profile, bundles: [...bundles]}};
     writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n', {mode: 0o600});
     JS
+
+    if [ "$ROLE" = candidate ]; then
+      node --input-type=module - "$PATCH_FILE" "$REPO_DIR/runtime/candidate-profile.patch.yml" <<'JS'
+    import {readFileSync, writeFileSync} from 'node:fs';
+    const [file, policy] = process.argv.slice(2);
+    const begin = '# BEGIN dataseer-ic candidate profile';
+    const end = '# END dataseer-ic candidate profile';
+    const existing = readFileSync(file, 'utf8');
+    const kept = existing.replace(/(?:^|\n)# BEGIN dataseer-ic candidate profile\n[\s\S]*?^# END dataseer-ic candidate profile(?:\n|$)/m, '\n').trimEnd();
+    const managed = readFileSync(policy, 'utf8').trimEnd();
+    writeFileSync(file, [kept, [begin, managed, end].join('\n')].filter(Boolean).join('\n\n') + '\n');
+    JS
+    fi
 
     say "安装 profile $PROFILE 的依赖"
     DSH_HOME="$DSH_HOME_DIR" "${DSH_ARR[@]}" plugin --profile "$PROFILE" install \
@@ -274,16 +287,6 @@ install-profile deploy_port role="candidate":
     if [ "$ROLE" = candidate ]; then say "profile $PROFILE 已注册 preset $PATCH_ID"; fi
     say "  profile 目录：$PROFILE_DIR"
     say "  插件链接：$PROFILE_DIR/node_modules/$PACKAGE -> $PACKAGE_DIR"
-
-    # 注册的是 preset；profile 的 bundle 层里若也有本包，全局那行会跟着一起生效。
-    if [ "$ROLE" = candidate ] && MANIFEST="$MANIFEST" PACKAGE="$PACKAGE" node --input-type=module -e '
-      import { readFileSync } from "node:fs";
-      const manifest = JSON.parse(readFileSync(process.env.MANIFEST, "utf8"));
-      process.exit((manifest.dsh?.profile?.bundles ?? []).includes(process.env.PACKAGE) ? 0 : 1);
-    '; then
-      say "注意：$MANIFEST 的 dsh.profile.bundles 里也有 $PACKAGE，本包自带的全局 oks 行会同时生效。"
-      say "      只想保留 preset 就把它从 bundles 里删掉（本脚本不动 bundles）。"
-    fi
 
     # 启动脚本直接运行；justfile 为同一组脚本提供便捷入口。
     WORKSPACE="$DEPLOY_WORKSPACE" PORT="$INSTALL_PORT" node --input-type=module - "${DSH_ARR[@]}" "$PROFILE" <<'JS'

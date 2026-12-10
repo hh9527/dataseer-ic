@@ -1,0 +1,43 @@
+# 候选人 profile 使用 Dari preset 和网页交付所需的宿主服务。
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+
+- id: preset-standard
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-cordis
+  disabled: true
+
+- id: harness-dev-context
+  disabled: true
+- id: client-hmr
+  disabled: true
+- id: skill-office
+  disabled: true
+- id: office-kit
+  disabled: true
+- id: workspace-dependencies
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: cordis-inspect-providers
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: ui-agent-team
+  disabled: true
+- id: ui-workflow-run
+  disabled: true
+- id: terminal-controller
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: schedule
+  disabled: true
+- id: ui-schedule
+  disabled: true

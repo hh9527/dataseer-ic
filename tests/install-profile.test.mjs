@@ -64,7 +64,7 @@ function fixture(){
  const root=fs.mkdtempSync(path.join(TMP,'ic-install-')),repo=path.join(root,"author's source repo"),dari=path.join(repo,'vendors/dari');
  fs.mkdirSync(path.join(repo,'runtime'),{recursive:true});
  fs.copyFileSync(path.join(REPO,'justfile'),path.join(repo,'justfile'));
- for(const file of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml'])fs.copyFileSync(path.join(REPO,'runtime',file),path.join(repo,'runtime',file));
+ for(const file of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','candidate-profile.patch.yml'])fs.copyFileSync(path.join(REPO,'runtime',file),path.join(repo,'runtime',file));
  fs.cpSync(path.join(REPO,'runtime/patches'),path.join(repo,'runtime/patches'),{recursive:true});
  fs.mkdirSync(path.join(dari,'packages/dsh/node_modules'),{recursive:true});fs.mkdirSync(path.join(dari,'node_modules'));
  fs.cpSync(path.join(REPO,'vendors/dari/packages/dsh/dsh-preset-dari'),path.join(dari,'packages/dsh/dsh-preset-dari'),{recursive:true,filter:p=>path.basename(p)!=='node_modules'});
@@ -95,10 +95,13 @@ test('install-profile refreshes releases, links current bundles and preserves us
   fs.writeFileSync(path.join(workspace,'analysis.dari'),'# user analysis\n');
   fs.writeFileSync(path.join(target,'.ctrl'),'checkpoint');
   fs.appendFileSync(patch,'\n# user setting\n');
+  const previous=manifest(target);
+  previous.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-voice-input-bundle');
+  fs.writeFileSync(path.join(target,'profiles/web/package.json'),JSON.stringify(previous));
   writeRelease(f.dari,'upgraded',fs,path);
   success(f.invoke(['install-profile','10924'],env));
   const m=manifest(target);
-  assert.deepEqual(m.dsh.profile.bundles,['@deepseek-ai/dsh-web-app','@local/dsh-plugin-dari-client','@local/dsh-preset-dari']);
+  assert.deepEqual(m.dsh.profile.bundles,['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','@local/dsh-plugin-dari-client','@local/dsh-preset-dari']);
   for(const name of ['dsh-plugin-dari','dsh-plugin-dari-client','dsh-preset-dari']){
    const dir=path.join(target,'packages',name);
    assert.equal(m.dependencies['@local/'+name],'link:'+dir);
@@ -111,6 +114,9 @@ test('install-profile refreshes releases, links current bundles and preserves us
   assert(yaml.includes('# user config')&&yaml.includes('# user setting'));
   assert(!yaml.split('\n').some(line=>line.trim()==='[]'));
   assert.equal(yaml.split('id: llm-deepseek\n').length-1,1);assert(yaml.includes('MALFORMED_RESPONSE'));
+  assert.equal(yaml.split('# BEGIN dataseer-ic candidate profile').length-1,1);
+  assert.match(yaml,/id: skill-office\n  disabled: true/);
+  assert.match(yaml,/includeHarnessIdentity: false/);
   assert(!yaml.includes('id: preset-dari\n'),'The preset patch belongs to its package, not the profile patch');
   assert.deepEqual(fs.readFileSync(path.join(target,'packages/dsh-preset-dari/cordis.patch.yml')),fs.readFileSync(path.join(f.dari,'packages/dsh/dsh-preset-dari/cordis.patch.yml')));
   assert.deepEqual(fs.readFileSync(path.join(target,'runtime/pnpm-lock.yaml')),fs.readFileSync(path.join(f.repo,'runtime/pnpm-lock.yaml')));
