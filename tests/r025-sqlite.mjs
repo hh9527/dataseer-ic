@@ -3,7 +3,6 @@ import {DatabaseSync} from 'node:sqlite';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {check} from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
-import {sqlite} from '../vendors/dari/packages/dari/src/adapters/sqlite.ts';
 
 const [model, path] = process.argv.slice(2);
 assert.ok(model && path, 'Usage: node tests/r025-sqlite.mjs MODEL_WASM DB_SQLITE');
@@ -33,8 +32,8 @@ data collaboration = query_remote! {
 };
 answer tree! { Answer [Table(data=devices), Table(data=collaboration)] };
 `;
-    const program = check(source, integration.checker, {...integration.options, enableLocalQuery:false});
-    const result = resolve(program, sqlite(db), {}, {
+    const program = check(source, integration.checker, {...integration.options});
+    const result = resolve(program, {}, {
         contextContractId:integration.options.contextContractId,
         model:integration.executor
     });

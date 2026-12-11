@@ -3,7 +3,6 @@ import {DatabaseSync} from 'node:sqlite';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {check} from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
-import {sqlite} from '../vendors/dari/packages/dari/src/adapters/sqlite.ts';
 
 const [model, path] = process.argv.slice(2);
 assert.ok(model && path, 'Pass model WASM and SQLite database paths');
@@ -18,8 +17,8 @@ const population = `
 function run(last) {
     const source = `data rows = query_remote! { ${population} ${last} };
 answer tree! { Answer [Table(data=rows)] };`;
-    const program = check(source, integration.checker, {...integration.options, enableLocalQuery:false});
-    return resolve(program, sqlite(db), {}, {
+    const program = check(source, integration.checker, {...integration.options});
+    return resolve(program, {}, {
         contextContractId:integration.options.contextContractId,
         model:integration.executor
     }).values.rows;

@@ -3,7 +3,6 @@ import {DatabaseSync} from 'node:sqlite';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {check} from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
-import {sqlite} from '../vendors/dari/packages/dari/src/adapters/sqlite.ts';
 
 const [model, path] = process.argv.slice(2);
 assert.ok(model && path, 'Usage: node tests/r001-sqlite.mjs MODEL_WASM DB_SQLITE');
@@ -38,8 +37,8 @@ data all_small = query_remote! {
 data all_small_count = map_opt(all_small, $.n) |> unwrap_or(0);
 answer tree! { Answer [if doubled > 0 && all_small_count >= 0 [p [Lit(value="R001")]] else [p [Lit(value="empty")]]] };
 `;
-    const program = check(source, integration.checker, {...integration.options, enableLocalQuery:false});
-    const result = resolve(program, sqlite(db), {}, {
+    const program = check(source, integration.checker, {...integration.options});
+    const result = resolve(program, {}, {
         contextContractId:integration.options.contextContractId,
         model:integration.executor
     });

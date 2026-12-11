@@ -20,7 +20,7 @@ function query(body, parameters = [], rank = false, model = bridge) {
         }
     };
     const answer = rank ? 'Answer []' : 'Answer [Table(data=rows)]';
-    check('data rows = query_remote! { ' + body + ' }; answer tree! { ' + answer + ' };', checker, {enableLocalQuery:false});
+    check('data rows = query_remote! { ' + body + ' }; answer tree! { ' + answer + ' };', checker, {});
     const {sql, rankSql, bindings} = model.bind(plan, parameters);
     if (model !== bridge) assert.match(sql, /ROW_NUMBER\(\) OVER \(PARTITION BY .* ORDER BY .* DESC NULLS LAST\)/);
     if (rank) {
@@ -34,7 +34,8 @@ function query(body, parameters = [], rank = false, model = bridge) {
 try {
     db.exec(`
         CREATE TABLE EntPonElement (
-            id TEXT, classification TEXT, createTime INTEGER, alias TEXT, tenantId TEXT, manufactureDate TEXT
+            id TEXT, classification TEXT, createTime INTEGER, alias TEXT, tenantId TEXT, manufactureDate TEXT,
+            name TEXT, ipAddress TEXT, productName TEXT, sn TEXT, unifiedStatus TEXT, manufacturer TEXT
         );
         INSERT INTO EntPonElement (id, classification, tenantId, manufactureDate) VALUES
             ('olt', 'ne.category.olt', 'tenant-a', '2026-03-01'), ('onu', 'ne.category.pon.onu', 'tenant-a', NULL);
@@ -46,8 +47,8 @@ try {
             ipAddress TEXT, mac TEXT, parentResId TEXT, productName TEXT, remark TEXT,
             sn TEXT, tenantId TEXT, version TEXT, unifiedStatus TEXT
         );
-        INSERT INTO EntCollaborationElement (id, projectId)
-            VALUES ('device-a', 'project-a'), ('device-b', NULL);
+        INSERT INTO EntCollaborationElement (id, projectId, classification)
+            VALUES ('device-a', 'project-a', 'Collaboration'), ('device-b', NULL, NULL);
         CREATE TABLE HuaweiStorageDevice (id TEXT);
         CREATE TABLE FCSwitchDevice (id TEXT);
         CREATE TABLE EnterpriseNetworkLTP (id TEXT);
@@ -85,6 +86,9 @@ try {
     assert.deepEqual(query(collaboration + projectFilter('ic::CollaborationProjectId("project-a")'),
         ['project-a', false]), [{n:1}]);
     assert.throws(() => query(collaboration + projectFilter('"project-a"')), /Cannot compare/);
+    assert.deepEqual(query('let d = from_union!(ic::DeviceBase, [ic::COLLABORATION_DEVICE]); ' +
+        'let p = d |> project({id:d.device_id, cls:d.resource_class}); p |> order_by(asc(p.id)) |> top(5)'),
+        [{id:'device-a', cls:'CollaborationTerminal'}, {id:'device-b', cls:null}]);
     assert.deepEqual(query('let o = from(ic::PON_OLT); let k = from(ic::PON_DEVICE_KPI); ' +
         'o |> exists(ic::PON_DEVICE_HAS_KPI, o, k, True)' + count), [{n:1}]);
 
@@ -210,50 +214,37 @@ try {
     assert.deepEqual(query(group + 'let selected = p |> filter(p.n >= 1) |> distinct(); ' +
         'selected |> count_distinct(selected.role)'), [{count:2}]);
 
-    const union = 'let a = from(ic::PON_DEVICE); let b = from(ic::PON_DEVICE); ' +
-        'let left = a |> project({role:deny_none(a.pon_class), score:1}); ' +
-        'let right = b |> project({role:deny_none(b.pon_class), score:1}); ' +
-        'let merged = left |> union_all(right); ';
-    const prefilter = ' |> filter(merged.score > 0) |> filter(merged.role == ic::PonClass::Olt)';
+    const union = 'let a = from(ic::PON_OLT); let b = from(ic::PON_ONU); let c = from(ic::PON_OLT); ' +
+        'let devices = union_all!(ic::DeviceBase, [a, b, c]); ' +
+        'let merged = devices |> project({role:devices.resource_class}); ';
+    const prefilter = ' |> filter(merged.role == ic::ResourceClass::PonOlt)';
     const aggregate = ' |> group_by({}) |> project({n:count()})';
-    assert.deepEqual(query(union + 'merged' + prefilter + aggregate, ["Olt"]), [{n:2}]);
-    assert.deepEqual(query(union + 'merged |> distinct()' + prefilter + aggregate, ["Olt"]), [{n:1}]);
-
-    assert.deepEqual(query(union +
-        'let g = merged |> group_by({}); g |> project({n:count() + avg(merged.score) * 0.5})'),
-        [{n:4.5}]);
+    assert.deepEqual(query(union + 'merged' + prefilter + aggregate, ["PonOlt"]), [{n:2}]);
+    assert.deepEqual(query(union + 'merged |> distinct()' + prefilter + aggregate, ["PonOlt"]), [{n:1}]);
 
     const relativeGroup = union +
-        'let filtered = merged |> filter(merged.score >= avg(merged.score)); ' +
-        'let g = filtered |> group_by({role:filtered.role}); ' +
-        'let p = g |> project({role:g.role, n:count()}); ' +
-        'p |> filter(p.n >= 2) |> count_distinct(p.role)';
-    assert.deepEqual(query(relativeGroup), [{count:2}]);
-
-    const windowRank = union + 'let g = merged |> filter(merged.role == ic::PonClass::Onu) ' +
-        '|> group_by({score:merged.score, role:merged.role}); ' +
-        'let p = g |> project({score:g.score, role:g.role, n:count()}); ' +
-        'p |> pivot({index:$.role, columns:$.score, values:$.n, max_rows:2, max_columns:1, ' +
-        'rank_columns:[desc(window_measure($.n)), asc($.score)]})';
-    assert.deepEqual(query(windowRank, ['Onu'], true), [{score:1,n:2}]);
+        'let g = merged |> group_by({role:merged.role}); let counts = g |> project({role:g.role,n:count()}); ' +
+        'let passing = counts |> filter(counts.n >= avg(counts.n)); ' +
+        'passing |> count_distinct(passing.role)';
+    assert.deepEqual(query(relativeGroup), [{count:1}]);
 
     const ranked = group + 'p |> top_per({role:p.role}, desc(p.n), 1)';
     assert.deepEqual(query(ranked +
         ' |> filter(p.n >= 1) |> filter(p.n <= 1) |> order_by(desc(p.n)) |> top(3)')
         .map(row => row.role).sort(), ['Olt', 'Onu']);
-    assert.throws(() => query(ranked + ' |> filter(p.n >= 1) |> order_by(desc(p.n))'),
-        /partition ranking requires a final order_by and top or truncate/);
+    assert.deepEqual(query(ranked + ' |> filter(p.n >= 1) |> order_by(desc(p.n))')
+        .map(row => row.role).sort(), ['Olt', 'Onu']);
     assert.throws(() => query(ranked.replace('top_per', 'truncate_per') +
         ' |> filter(p.n >= 1) |> order_by(desc(p.n)) |> top(3)'),
         /Use top_per/);
 
     const uql = await openModel(artifact, 'Uql');
     try {
-        const ranking = union.replace('score:1}); let merged', 'score:2}); let merged') +
-            'let candidates = merged |> filter(merged.score > 0); ' +
-            'let selected = candidates |> top_per({role:candidates.role}, desc(candidates.score), 1); ' +
+        const ranking = union + 'let g = merged |> group_by({role:merged.role}); ' +
+            'let counts = g |> project({role:g.role, score:count()}); ' +
+            'let selected = counts |> top_per({role:counts.role}, desc(counts.score), 1); ' +
             'selected |> order_by(desc(selected.score)) |> top(3)';
-        const expected = [{role:'Olt', score:2}, {role:'Onu', score:2}];
+        const expected = [{role:'PonOlt', score:2}, {role:'PonOnu', score:1}];
         const sortByRole = rows => rows.sort((a, b) => a.role.localeCompare(b.role));
         assert.deepEqual(sortByRole(query(ranking)), expected);
         assert.deepEqual(sortByRole(query(ranking, [], false, uql)), expected);

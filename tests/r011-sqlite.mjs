@@ -4,7 +4,6 @@ import {DatabaseSync} from 'node:sqlite';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {check} from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
-import {sqlite} from '../vendors/dari/packages/dari/src/adapters/sqlite.ts';
 const [model, path] = process.argv.slice(2);
 assert.ok(model && path, 'Usage: node tests/r011-sqlite.mjs MODEL_WASM DB_SQLITE');
 const anchor = JSON.parse(readFileSync(path+'.json','utf8')).anchor_utc;
@@ -39,8 +38,8 @@ data distribution = query_remote! {
 };
 answer tree! { Answer [Table(data=rows), Table(data=distribution)] };
 `;
-    const program = check(source,x.checker,{...x.options,enableLocalQuery:false});
-    const r = resolve(program,sqlite(db),{},{
+    const program = check(source,x.checker,{...x.options});
+    const r = resolve(program,{},{
         context:{now:anchor,epochMillis:Date.parse(anchor)},
         contextContractId:x.options.contextContractId,model:x.executor
     });
