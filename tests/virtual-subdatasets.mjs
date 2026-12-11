@@ -113,6 +113,10 @@ try {
     assert.deepEqual(pon.members.pon_class.capabilities.filters, ['Eq']);
     assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
         'p |> filter(p.pon_id != ic::PonElementById("olt"))' + count, ["olt"]), [{n:1}]);
+    assert.throws(() => query('let p = from(ic::PON_DEVICE); ' +
+        'p |> filter(p.pon_id != "olt")' + count), /Cannot compare ic::PonElementById and String/);
+    assert.throws(() => query('let p = from(ic::PON_DEVICE); ' +
+        'p |> filter((p.pon_class == "Olt") |> unwrap_or(False))' + count), /Cannot compare ic::PonClass and String/);
     assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
         'p |> filter((p.pon_class != ic::PonClass::Olt) |> unwrap_or(False))' + count), [{n:1}]);
 
