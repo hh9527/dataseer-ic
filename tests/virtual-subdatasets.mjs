@@ -39,6 +39,13 @@ try {
         CREATE TABLE PonDeviceKPI (resId TEXT, ts TEXT, nePingRespTime REAL, neContrlableRate REAL);
         INSERT INTO PonDeviceKPI (resId, ts) VALUES ('olt', '2026-12-01T00:00:00Z'), ('onu', '2026-12-01T00:00:00Z'),
             ('missing', '2026-12-01T00:00:00Z');
+        CREATE TABLE EntCollaborationElement (
+            id TEXT, projectId TEXT, createTime INTEGER, name TEXT, classification TEXT,
+            ipAddress TEXT, mac TEXT, parentResId TEXT, productName TEXT, remark TEXT,
+            sn TEXT, tenantId TEXT, version TEXT, unifiedStatus TEXT
+        );
+        INSERT INTO EntCollaborationElement (id, projectId)
+            VALUES ('device-a', 'project-a'), ('device-b', NULL);
         CREATE TABLE HuaweiStorageDevice (id TEXT);
         CREATE TABLE FCSwitchDevice (id TEXT);
         CREATE TABLE EnterpriseNetworkLTP (id TEXT);
@@ -60,6 +67,11 @@ try {
         ') |> unwrap_or(False)) |> group_by({}) |> project({n:count()})', [50, false]), [{n:1}]);
 
     const count = ' |> group_by({}) |> project({n:count()})';
+    const collaboration = 'let d = from(ic::COLLABORATION_DEVICE); ';
+    const projectFilter = value => 'd |> filter((d.project_id == ' + value + ') |> unwrap_or(False))' + count;
+    assert.deepEqual(query(collaboration + projectFilter('ic::CollaborationProjectId("project-a")'),
+        ['project-a', false]), [{n:1}]);
+    assert.throws(() => query(collaboration + projectFilter('"project-a"')), /Cannot compare/);
     assert.deepEqual(query('let o = from(ic::PON_OLT); let k = from(ic::PON_DEVICE_KPI); ' +
         'o |> exists(ic::PON_DEVICE_HAS_KPI, o, k, True)' + count), [{n:1}]);
 
@@ -109,8 +121,8 @@ try {
     }
 
     const pon = bridge.model.datasets['ic::PON_DEVICE'];
-    assert.deepEqual(pon.members.pon_id.capabilities.filters, ['Eq']);
-    assert.deepEqual(pon.members.pon_class.capabilities.filters, ['Eq']);
+    assert.deepEqual(pon.members.pon_id.capabilities.filters, ['Eq','Ne']);
+    assert.deepEqual(pon.members.pon_class.capabilities.filters, ['Eq','Ne']);
     assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
         'p |> filter(p.pon_id != ic::PonElementById("olt"))' + count, ["olt"]), [{n:1}]);
     assert.throws(() => query('let p = from(ic::PON_DEVICE); ' +
