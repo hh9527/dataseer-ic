@@ -23,7 +23,7 @@ data series = query_remote! {
     let candidate = from(ic::PON_OLT);
     let eligible = candidate |> exists(ic::ALARM_MAIN_PON_DEVICE, alarms, candidate,
         ((alarms.alarm_severity == ic::AlarmSeverity::Critical) |> unwrap_or(False)) &&
-        ((alarms.metype == ic::AlarmResourceType::Olt) |> unwrap_or(False)) &&
+        ((alarms.resource_type == ic::AlarmResourceType::Olt) |> unwrap_or(False)) &&
         alarms.alarm_occur_utc_raw >= alarm_start && alarms.alarm_occur_utc_raw < ctx.now,
         2
     );

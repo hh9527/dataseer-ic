@@ -75,6 +75,10 @@ fs.appendFileSync(process.env.CALL_LOG,JSON.stringify({cmd:'package-runtime',arg
 fs.mkdirSync(process.argv[2],{recursive:true});fs.writeFileSync(path.join(process.argv[2],'service.mjs'),'// packaged runtime');
 `);
  writeRelease(dari,'initial',fs,path);
+ fs.copyFileSync(
+  path.join(REPO,'vendors/dari/packages/dsh/dsh-plugin-dari/cordis.patch.yml'),
+  path.join(dari,'dist/dsh-plugin-dari/cordis.patch.yml'),
+ );
  fs.mkdirSync(path.join(dari,'dist/dari'));fs.writeFileSync(path.join(dari,'dist/dari/service.mjs'),'// initial runtime');
  const tools=path.join(root,'tools');fs.mkdirSync(tools);
  for(const name of ['pnpm','dsh','watchexec','npm'])writeTool(path.join(tools,name),CALL_STUB);
@@ -119,6 +123,10 @@ test('install-profile refreshes releases, links current bundles and preserves us
   assert.match(yaml,/includeHarnessIdentity: false/);
   assert(!yaml.includes('id: preset-dari\n'),'The preset patch belongs to its package, not the profile patch');
   assert.deepEqual(fs.readFileSync(path.join(target,'packages/dsh-preset-dari/cordis.patch.yml')),fs.readFileSync(path.join(f.dari,'packages/dsh/dsh-preset-dari/cordis.patch.yml')));
+  for(const name of ['dsh-plugin-dari','dsh-preset-dari']){
+   const pluginPatch=fs.readFileSync(path.join(target,'packages',name,'cordis.patch.yml'),'utf8');
+   assert.match(pluginPatch,/name: ["']@local\/dsh-plugin-dari["']\n[ \t]+config: \{\}/);
+  }
   assert.deepEqual(fs.readFileSync(path.join(target,'runtime/pnpm-lock.yaml')),fs.readFileSync(path.join(f.repo,'runtime/pnpm-lock.yaml')));
   assert(readCalls(f.log).filter(c=>c.cmd==='pnpm').every(c=>c.args.join(' ')==='install --frozen-lockfile --reporter=append-only'));
   assert(readCalls(f.log).every(c=>c.cmd!=='watchexec'&&c.args[0]!=='web'),'Installation must not launch a service');
@@ -183,17 +191,25 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
   const target=f.target('10924'),workspace=path.join(target,'demo-ws');
   const config=fs.readFileSync(path.join(workspace,'dari.json'),'utf8');
   fs.writeFileSync(path.join(workspace,'analysis.dari'),'# keep');
-  fs.writeFileSync(path.join(target,'.ctrl'),'checkpoint');
+  const control=path.join(target,'.ctrl'),otherControl=path.join(f.target('10925'),'.ctrl');
+  const checkpoint=new Date('2000-01-01T00:00:00Z');
+  fs.writeFileSync(control,'checkpoint');
+  fs.utimesSync(control,checkpoint,checkpoint);
+  const otherMtime=fs.statSync(otherControl).mtimeMs;
   fs.writeFileSync(model,'stale build output');
   fs.writeFileSync(path.join(target,'ic-model.wasm'),'stale deployed model');
   success(f.invoke(['deploy','10924']));
   assert.equal(fs.readFileSync(path.join(workspace,'dari.json'),'utf8'),config);
   assert.equal(fs.readFileSync(path.join(workspace,'analysis.dari'),'utf8'),'# keep');
-  assert.equal(fs.readFileSync(path.join(target,'.ctrl'),'utf8'),'checkpoint');
+  assert.equal(fs.readFileSync(control,'utf8'),'checkpoint');
+  const deployedMtime=fs.statSync(control).mtimeMs;
+  assert(deployedMtime>checkpoint.getTime());
+  assert.equal(fs.statSync(otherControl).mtimeMs,otherMtime);
   assert.equal(fs.readFileSync(path.join(target,'ic-model.wasm'),'utf8'),'fresh model');
   const before=fs.readFileSync(published(target));
   const failed=f.invoke(['deploy','10924'],{FAIL_BUILD:'1'});
   assert.notEqual(failed.status,0);assert.match(failed.stderr,/构建失败/);
+  assert.equal(fs.statSync(control).mtimeMs,deployedMtime);
   assert.deepEqual(fs.readFileSync(published(target)),before);
   assert.equal(fs.readFileSync(path.join(f.repo,'exam/generation.log'),'utf8'),'generated\ngenerated\n');
   fs.writeFileSync(source,'bad copy');

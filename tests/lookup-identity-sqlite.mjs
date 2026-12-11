@@ -11,7 +11,7 @@ const db = new DatabaseSync(':memory:');
 const order = 'order_by(desc(r.alarms), asc(r.id))';
 const population = `
     let a = from(ic::CURRENT_ALARM);
-    let grouped = a |> group_by({dev:deny_none({kind:a.mecategory, id:a.main_device_id})});
+    let grouped = a |> group_by({dev:deny_none({kind:a.resource_kind, id:a.main_device_id})});
     let r = grouped |> project({kind:grouped.kind, id:grouped.id, alarms:count()});
 `;
 function run(last) {

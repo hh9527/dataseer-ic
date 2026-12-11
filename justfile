@@ -41,7 +41,7 @@ build-model: telora
       just --justfile "$PWD/vendors/lab-ontology/justfile" build
     ls -l "$PWD/vendors/lab-ontology/dist/ic-model.wasm"
 
-# 构建并准备独立部署；服务由生成的 run.sh 手动启动。
+# 构建并安装端口独立的部署，刷新由 run.sh 管理的服务。
 [positional-arguments]
 deploy deploy_port model="" data="":
     #!/usr/bin/env bash
@@ -107,6 +107,7 @@ deploy deploy_port model="" data="":
     }
     JS
     just install-profile "$DEPLOY_PORT"
+    touch "$DEPLOY_DIR/.ctrl"
 
 # 安装已构建的发布目录到完整 Web profile，包含主 Agent 文件工具。
 # 端口必须显式给出：just install-profile 10924

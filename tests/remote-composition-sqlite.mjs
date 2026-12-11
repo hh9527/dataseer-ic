@@ -18,16 +18,18 @@ try {
         INSERT INTO EntNetworkElementView VALUES
           ('sw-a', 'sn-a', '同名交换机', 'tenant', 'LSW'),
           ('sw-b', 'sn-b', '同名交换机', 'tenant', 'LSW');
-        CREATE TABLE T_CURRENT_ALARM(CSN TEXT, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
+        CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
         INSERT INTO T_CURRENT_ALARM VALUES
-          ('alarm-a', 'sw-a', 'NetworkElement', 'tenant', 0),
-          ('alarm-b', 'sn-a', 'NetworkElement', 'tenant', 0),
-          ('alarm-c', 'sw-b', 'NetworkElement', 'tenant', 1);
-        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT);
+          (1, 'sw-a', 'NetworkElement', 'tenant', 0),
+          (2, 'sn-a', 'NetworkElement', 'tenant', 0),
+          (3, 'sw-b', 'NetworkElement', 'tenant', 1),
+          (4, 'server-1', 'PhysicalServer', 'tenant', 0),
+          (5, 'missing', 'PhysicalServer', 'tenant', 0);
+        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT);
         CREATE TABLE ServerDeviceKPI(resId TEXT, tenantId TEXT, ts TEXT, memUsage REAL);
         CREATE TABLE PhysicalServerFan(id TEXT, parentResId TEXT, name TEXT);
         WITH RECURSIVE devices(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM devices WHERE n < 502)
-        INSERT INTO PhysicalServerView SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant' FROM devices;
+        INSERT INTO PhysicalServerView SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant', NULL FROM devices;
         INSERT INTO ServerDeviceKPI SELECT id, tenantId, '2026-12-11T00:00:00.000Z', 99
             FROM PhysicalServerView WHERE id != 'server-501';
         INSERT INTO ServerDeviceKPI VALUES
@@ -60,8 +62,24 @@ data fans = query_remote! {
     let selected = listings |> semi_join(hot, listings.owner_id == hot.reading_id);
     selected |> order_by(asc(selected.fan_name)) |> top(110)
 };`;
+        const alarmNames = `
+data alarm_names = query_remote! {
+    let a = from(ic::CURRENT_ALARM);
+    let sw = from(ic::NETWORK_DEVICE);
+    let sv = from(ic::SERVER_DEVICE);
+    let linked = a
+        |> connect(allow_none(ic::ALARM_MAIN_NETWORK_DEVICE), a, sw)
+        |> connect(allow_none(ic::ALARM_MAIN_SERVER_DEVICE), a, sv);
+    let rows = linked |> project({
+        csn:a.alarm_csn,
+        name:sw.device_name |> or(sv.name),
+        label:sw.device_name |> or(sv.name) |> unwrap_or("未登记")
+    });
+    rows |> order_by(asc(rows.csn)) |> truncate(5)
+};`;
         const options = { ...integration.options };
-        const program = check(switches + fans + 'answer tree! { Answer [Table(data=switches), Table(data=fans)] };',
+        const program = check(switches + fans + alarmNames +
+            'answer tree! { Answer [Table(data=switches), Table(data=fans), Table(data=alarm_names)] };',
             integration.checker, options);
         const result = resolve(program, {}, {
             contextContractId: options.contextContractId, model: integration.executor
@@ -69,6 +87,15 @@ data fans = query_remote! {
         assert.deepEqual(result.values.switches.map(row => [row.id, row.name, row.n]),
             [['sw-a', '同名交换机', 2], ['sw-b', '同名交换机', 0]]);
         assert.deepEqual(result.values.fans.map(row => row.fan_name), ['入选风扇']);
+        assert.deepEqual(result.values.alarm_names.map(row => [row.name, row.label]), [
+            ['同名交换机', '同名交换机'],
+            ['同名交换机', '同名交换机'],
+            ['同名交换机', '同名交换机'],
+            ['server-1', 'server-1'],
+            [null, '未登记'],
+        ]);
+        assert.equal(program.bindings.get('alarm_names').result.element.fields.name.kind, 'option');
+        assert.equal(program.bindings.get('alarm_names').result.element.fields.label.kind, 'scalar');
         const unbounded = `
 data rows = query_remote! {
     let k = from(ic::SERVER_KPI).as!(sample) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(device);
