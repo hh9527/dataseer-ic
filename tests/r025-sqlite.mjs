@@ -12,12 +12,26 @@ const db = new DatabaseSync(':memory:');
 try {
     const source = `
 data devices = query_remote! {
-    let network = from(ic::NETWORK_DEVICE);
-    let matches = network |> filter((network.sn == "1111111111112") |> unwrap_or(False));
-    let rows = matches |> project({name:network.device_name, ip:network.device_ip_address, classification:network.device_class_raw});
+    let device = from_union!(ic::DeviceBase, ic::DeviceBase::ALL);
+    let site = from(ic::SITE);
+    let tenant = from(ic::TENANT);
+    let rows = device |> filter((device.sn == "1111111111112") |> unwrap_or(False))
+        |> connect(allow_none(ic::DEVICE_BELONGS_TO_SITE), device, site)
+        |> connect(allow_none(ic::DEVICE_BELONGS_TO_TENANT), device, tenant)
+        |> project({name:device.name, ip:device.ip, site:site.site_name, tenant:tenant.tenant_name});
     rows |> order_by(asc(rows.name), asc(rows.ip)) |> truncate(110)
 };
-answer tree! { Answer [Table(data=devices)] };
+data collaboration = query_remote! {
+    let device = from_union!(ic::DeviceBase, [ic::COLLABORATION_DEVICE]);
+    let site = from(ic::SITE);
+    let tenant = from(ic::TENANT);
+    let rows = device
+        |> connect(allow_none(ic::DEVICE_BELONGS_TO_SITE), device, site)
+        |> connect(allow_none(ic::DEVICE_BELONGS_TO_TENANT), device, tenant)
+        |> project({name:device.name, site:site.site_name, tenant:tenant.tenant_name});
+    rows |> order_by(asc(rows.name), asc(rows.tenant)) |> top(5)
+};
+answer tree! { Answer [Table(data=devices), Table(data=collaboration)] };
 `;
     const program = check(source, integration.checker, {...integration.options, enableLocalQuery:false});
     const result = resolve(program, sqlite(db), {}, {
@@ -27,12 +41,23 @@ answer tree! { Answer [Table(data=devices)] };
     const reference = new DatabaseSync(path, {readOnly:true});
     try {
         const expected = reference.prepare(`
-            SELECT name, ipAddress AS ip, classification
-            FROM EntNetworkElementView WHERE sn = '1111111111112'
-            ORDER BY name, ip LIMIT 110
+            SELECT d.name, d.ipAddress AS ip, COALESCE(p.NAME, s.NAME) AS site, t.TENANT_NAME AS tenant
+            FROM EntNetworkElementView d
+            LEFT JOIN V_SITE p ON p.SITE_ID = d.projectId
+            LEFT JOIN V_SITE s ON s.SITE_ID = d.refParentSubnet
+            LEFT JOIN V_TENANT t ON t.REL_TENANT_ID = d.tenantId
+            WHERE d.sn = '1111111111112'
+            ORDER BY d.name, ip LIMIT 110
         `).all().map(row => ({...row}));
         assert.ok(expected.length > 0, 'Fixture must exercise a matching serial number');
         assert.deepEqual(result.values.devices, expected);
+        const collaboration = reference.prepare(`
+            SELECT d.name, NULL AS site, t.TENANT_NAME AS tenant
+            FROM EntCollaborationElement d LEFT JOIN V_TENANT t ON t.REL_TENANT_ID = d.tenantId
+            ORDER BY d.name, t.TENANT_NAME LIMIT 5
+        `).all().map(row => ({...row}));
+        assert.ok(collaboration.length > 0);
+        assert.deepEqual(result.values.collaboration, collaboration);
     } finally {
         reference.close();
     }

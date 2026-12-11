@@ -33,9 +33,11 @@ function query(body, parameters = [], rank = false, model = bridge) {
 
 try {
     db.exec(`
-        CREATE TABLE EntPonElement (id TEXT, classification TEXT, createTime INTEGER, alias TEXT, tenantId TEXT);
-        INSERT INTO EntPonElement (id, classification, tenantId) VALUES
-            ('olt', 'ne.category.olt', 'tenant-a'), ('onu', 'ne.category.pon.onu', 'tenant-a');
+        CREATE TABLE EntPonElement (
+            id TEXT, classification TEXT, createTime INTEGER, alias TEXT, tenantId TEXT, manufactureDate TEXT
+        );
+        INSERT INTO EntPonElement (id, classification, tenantId, manufactureDate) VALUES
+            ('olt', 'ne.category.olt', 'tenant-a', '2026-03-01'), ('onu', 'ne.category.pon.onu', 'tenant-a', NULL);
         CREATE TABLE PonDeviceKPI (resId TEXT, ts TEXT, nePingRespTime REAL, neContrlableRate REAL);
         INSERT INTO PonDeviceKPI (resId, ts) VALUES ('olt', '2026-12-01T00:00:00Z'), ('onu', '2026-12-01T00:00:00Z'),
             ('missing', '2026-12-01T00:00:00Z');
@@ -67,6 +69,17 @@ try {
         ') |> unwrap_or(False)) |> group_by({}) |> project({n:count()})', [50, false]), [{n:1}]);
 
     const count = ' |> group_by({}) |> project({n:count()})';
+    const ponDates = 'let d = from(ic::PON_DEVICE); ';
+    const datePredicate = column => '(' + column + ' >= LocalDate("2026-01-01")) |> unwrap_or(False)';
+    const dateProjection = ' |> project({day:d.manufacture_date}); ';
+    const dateResult = ' |> order_by(asc(p.day)) |> top(5)';
+    const beforeProjection = query(ponDates + 'let p = d |> filter(' +
+        datePredicate('d.manufacture_date') + ')' + dateProjection + 'p' + dateResult, ['2026-01-01']);
+    const afterProjection = query(ponDates + 'let p = d' + dateProjection +
+        'let f = p |> filter(' + datePredicate('p.day') +
+        '); f |> order_by(asc(f.day)) |> top(5)', ['2026-01-01', false]);
+    assert.deepEqual(beforeProjection, [{day:'2026-03-01'}]);
+    assert.deepEqual(afterProjection, beforeProjection);
     const collaboration = 'let d = from(ic::COLLABORATION_DEVICE); ';
     const projectFilter = value => 'd |> filter((d.project_id == ' + value + ') |> unwrap_or(False))' + count;
     assert.deepEqual(query(collaboration + projectFilter('ic::CollaborationProjectId("project-a")'),
