@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
+import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
+import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+
+const [model] = process.argv.slice(2);
+assert.ok(model, 'Usage: node tests/observations-sqlite.mjs MODEL_WASM');
+const directory = mkdtempSync(join(tmpdir(), 'observations-'));
+const database = join(directory, 'fixture.sqlite');
+const db = new DatabaseSync(database);
+try {
+    db.exec(`
+        CREATE TABLE EntNetworkElementView(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT);
+        CREATE TABLE EntPonElement(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT, classification TEXT);
+        INSERT INTO EntNetworkElementView(id, name) VALUES ('a', '甲'), ('both', '冲突');
+        INSERT INTO EntPonElement(id, name) VALUES ('b', '乙'), ('both', '冲突');
+        CREATE TABLE V_SITE(SITE_ID TEXT PRIMARY KEY, NAME TEXT);
+        INSERT INTO V_SITE VALUES ('x', '园区');
+        UPDATE EntNetworkElementView SET projectId = 'x', unifiedStatus = 0;
+        UPDATE EntPonElement SET projectId = 'x', unifiedStatus = 0;
+        CREATE TABLE PhysicalServerView(id TEXT PRIMARY KEY, oriResId TEXT, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT);
+        INSERT INTO PhysicalServerView(id, name, unifiedStatus,projectId) VALUES ('a','同键服务器',0,'x'),('bad','离线',1,'x');
+        CREATE TABLE HuaweiStorageDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
+        CREATE TABLE FCSwitchDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
+        INSERT INTO HuaweiStorageDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突存储',0,'x'),('s','存储',0,'x');
+        INSERT INTO FCSwitchDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突 FC',0,'x'),('f','交换机',0,'x');
+        CREATE TABLE NetworkDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL);
+        INSERT INTO NetworkDeviceKPI VALUES ('a','t','2026-12-10T09:00:00.000Z',70),('a','t','2026-12-11T09:00:00.000Z',90),
+            ('a','t','2026-12-11T10:00:00.000Z',NULL),('missing','t','2026-12-10T09:00:00.000Z',100);
+        CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL);
+        INSERT INTO ServerDeviceKPI VALUES ('a','t','2026-12-11T09:00:00.000Z',80),('bad','t','2026-12-10T09:00:00.000Z',100);
+        CREATE TABLE StorageDeviceKPI(resId TEXT,ts TEXT,cpuusage REAL);
+        INSERT INTO StorageDeviceKPI VALUES ('s','2026-12-11T09:00:00.000Z',65),('f','2026-12-11T09:00:00.000Z',60),
+            ('z','2026-12-10T09:00:00.000Z',100);
+        CREATE TABLE PonDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL);
+        CREATE TABLE EntTerminalElement(resId TEXT PRIMARY KEY, accessDeviceId TEXT);
+        INSERT INTO EntTerminalElement VALUES ('1','a'),('2','a'),('3','b'),('4','b'),('5','both'),('6','missing'),('7',NULL);
+    `);
+    const integration = await createIntegration({model, database});
+    try {
+        const run = body => resolve(check(
+            'data r=query_remote! {' + body + '};answer tree! {Answer [Table(data=r)]};',
+            integration.checker, integration.options), {}, {
+            contextContractId: integration.options.contextContractId, model: integration.executor
+        }).values.r;
+        const access = `
+            let t=from(ic::TERMINAL_DEVICE);
+            let g=t |> group_by({target:deny_none({kind:t.access_resource_kind, id:t.access_target_id})});
+            let r=g |> project({kind:g.kind, id:g.id, n:count()});
+            r |> order_by(desc(r.n),asc(r.id)) |> top(10)`;
+        assert.deepEqual(run(access), [
+            {kind:{tag:'NetworkDevice'},id:'a',n:2}, {kind:{tag:'PonElement'},id:'b',n:2}
+        ]);
+        const unmatched = run(access.replaceAll('deny_none','allow_none'));
+        assert.equal(unmatched.length, 3);
+        assert.deepEqual(unmatched[0], {kind:null,id:null,n:3});
+        const samples = `
+            let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
+            let candidates=d |> filter((d.site_name == "园区" && d.unified_status == ic::DeviceStatus::Normal) |> unwrap_or(False))
+                |> filter(is_some(d.cpu_usage));
+            let g=candidates |> group_by({kind:d.resource_kind,id:d.device_id,name:d.name});
+            let r=g |> project({kind:g.kind,id:g.id,name:g.name,u:avg(d.cpu_usage)});
+            r |> order_by(desc(r.u),asc(r.name)) |> top(10)`;
+        assert.deepEqual(run(samples), [
+            {kind:{tag:'Server'},id:'a',name:'同键服务器',u:80},
+            {kind:{tag:'NetworkDevice'},id:'a',name:'甲',u:80},
+            {kind:{tag:'Storage'},id:'s',name:'存储',u:65},
+            {kind:{tag:'FcSwitch'},id:'f',name:'交换机',u:60}
+        ]);
+        assert.throws(()=>run(samples.replace('ic::DeviceCpuSample::ALL', '[ic::NETWORK_BOARD_KPI]')), /concrete member/);
+        console.log('Polymorphic target uniqueness, ties, empty matches and cross-domain CPU sampling passed');
+    } finally {
+        await integration.close();
+    }
+} finally {
+    db.close();
+    rmSync(directory, {recursive:true, force:true});
+}
