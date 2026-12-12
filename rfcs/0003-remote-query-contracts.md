@@ -1,6 +1,6 @@
 # 远端查询的类型、身份与组合契约
 
-跟踪议题为 [lab-ontology #199](https://github.com/hh9527/lab-ontology/issues/199)。本次交付沿用现有模型线缆格式，允许在版本兼容的前提下增加模型元数据和检查结果。
+跟踪议题为 [lab-ontology #199](https://github.com/hh9527/lab-ontology/issues/199)。本次交付采用 `dari-model/v4`，宿主和模型需一起升级。
 
 ## 职责
 
@@ -20,4 +20,4 @@
 
 运行 `just test-composition` 核验组合、表达式、观测与多路径关系。用 `python3 tests/semijoin-plan.py` 对照 SQLite 执行计划。模型仓的 `just check-link` 和 `just test-uql-all` 分别核对物理来源与 UQL 参考语义。
 
-当前协议仍将组合计划与叶查询分开编码。递归线缆协议、完全由模型端展开抽象联合体，以及真实 PostgreSQL 和 OneQuery 服务上的回归需要单独验证。模型缺少来源证据的时间单位及业务定义保留为待确认项。
+v4 的 source 递归表示扫描、联合、重分组和身份关联。每个子计划在局部 WITH 作用域内绑定，宿主只按片段顺序编码参数。PostgreSQL 16 与 SQLite 已对照验证，UQL 使用参考执行，不覆盖 OneQuery 真机。模型缺少来源证据的时间单位及业务定义保留为待确认项。
