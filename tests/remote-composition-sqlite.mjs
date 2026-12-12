@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
 import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { infoContracts } from '../vendors/dari/packages/dari-model/src/dari-info-contract.ts';
+import { renderInfo } from '../vendors/dari/packages/dari-model/src/info-receipt.ts';
 
 const [model] = process.argv.slice(2);
 assert.ok(model, 'Usage: node tests/remote-composition-sqlite.mjs MODEL_WASM');
@@ -95,6 +97,9 @@ data alarm_names = query_remote! {
             let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
             o |> order_by(asc(o.tenant)) |> top(10)`;
         assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);
+        const byIdentity = byTenant.replace('group_by({id:t.tenant_id})','group_by_identity(t)')
+            .replace('id:g.id','id:t.tenant_id');
+        assert.deepEqual(run(byIdentity).values.r,run(byTenant).values.r);
         assert.throws(() => run(byTenant.replace('(z.n |> unwrap_or(0))','z.n')), /nonnullable operands/);
         assert.throws(() => run(byTenant.replace('* 2','+ z.tid')), /same business type/);
         const matching = tenants + `
@@ -112,6 +117,19 @@ data alarm_names = query_remote! {
             o |> order_by(desc(o.n))`;
         assert.match(run(classes).answer,/网络设备/);
         assert.match(run(classes,'PieChart(data=r,spec={x:$.kind,value:$.n})').dataDocument,/服务器/);
+        for (const symbol of ['ic::ResourceKind','ic::ResourceClass']) {
+            const type = integration.checker.types[symbol];
+            const contracts = infoContracts(integration.checker, [
+                {id:symbol,kind:'Symbol',symbol}, {id:type.name,kind:'Type',type:type.name}
+            ]);
+            const contract = contracts[symbol].typeContract;
+            assert.deepEqual(contract,contracts[type.name]);
+            const info = renderInfo({}, {data:{items:[{id:symbol,kind:'Type',facts:{},dari:contract}]}})[0].text;
+            for (const variant of type.codec.variants) {
+                const label = type.codec.variantLabels[variant];
+                assert.ok(label && info.includes(variant+', # '+label),symbol+'::'+variant);
+            }
+        }
         const program = check(switches + fans + alarmNames +
             'answer tree! { Answer [Table(data=switches), Table(data=fans), Table(data=alarm_names)] };',
             integration.checker, options);
@@ -138,6 +156,15 @@ data rows = query_remote! {
 };
 answer tree! { Answer [] };`;
         assert.throws(() => check(unbounded, integration.checker, options), /proven result bound/);
+        db.exec(`UPDATE V_TENANT SET TENANT_NAME='甲' WHERE REL_TENANT_ID='other';
+                 UPDATE EntNetworkElementView SET tenantId='other' WHERE id='sw-a'`);
+        const names = tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by_identity(t);
+            let o=g |> project({name:t.tenant_name});
+            o |> order_by(asc(o.name)) |> top(10)`;
+        assert.deepEqual(run(names).values.r.map(row => row.name),['甲','甲']);
+        assert.deepEqual(run(byIdentity).values.r.map(row => row.n),[0,1,503]);
         console.log('Remote projection, zero fill, partition ranking, and final row bounds passed');
     } finally {
         await integration.close();
