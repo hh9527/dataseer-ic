@@ -58,6 +58,14 @@ try {
         const unmatched = run(access.replaceAll('deny_none','allow_none'));
         assert.equal(unmatched.length, 3);
         assert.deepEqual(unmatched[0], {kind:null,id:null,n:3});
+        const reasons = run(`
+            let t=from(ic::TERMINAL_DEVICE);
+            let g=t |> group_by({flag:t.access_resolution});
+            let r=g |> project({flag:g.flag,n:count()});
+            r |> order_by(desc(r.n)) |> top(10)`);
+        assert.deepEqual(Object.fromEntries(reasons.map(r=>[r.flag.tag,r.n])), {
+            Ambiguous:1, Missing:1, Unmatched:1, Resolved:4
+        });
         const samples = `
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
             let candidates=d |> filter((d.site_name == "园区" && d.unified_status == ic::DeviceStatus::Normal) |> unwrap_or(False))
@@ -71,6 +79,15 @@ try {
             {kind:{tag:'Storage'},id:'s',name:'存储',u:65},
             {kind:{tag:'FcSwitch'},id:'f',name:'交换机',u:60}
         ]);
+        const drill = access.replace('r |> order_by(desc(r.n),asc(r.id)) |> top(10)', `
+            let best=r |> order_by(desc(r.n),asc(r.id)) |> top(1);
+            let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
+            let s=d |> filter(is_some(d.cpu_usage))
+                |> project({k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts});
+            let z=s |> semi_join(best,s.key==best.id && s.k==best.kind);
+            z |> order_by(desc(z.c),asc(z.ts)) |> top(1)`);
+        assert.equal(run(drill)[0].c,90);
+        assert.deepEqual(run(drill.replace('asc(r.id)','desc(r.id)')), []);
         assert.throws(()=>run(samples.replace('ic::DeviceCpuSample::ALL', '[ic::NETWORK_BOARD_KPI]')), /concrete member/);
         console.log('Polymorphic target uniqueness, ties, empty matches and cross-domain CPU sampling passed');
     } finally {
