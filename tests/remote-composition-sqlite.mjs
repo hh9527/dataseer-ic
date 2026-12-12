@@ -129,6 +129,10 @@ data alarm_names = query_remote! {
         const ordinal='let t=from(ic::TENANT); let all=t |> project({id:t.tenant_id}); all |> order_by(asc(all.id)) |> nth(2)';
         assert.deepEqual(run(ordinal).values.r,[{id:'other'}]);
         assert.deepEqual(run(ordinal.replace('nth(2)','nth(4)')).values.r,[]);
+        const picked=ordinal+' |> into_opt()';
+        const display='if let Some(row)=r [UseValue(ref=row.id)] else ["empty"]';
+        assert.match(run(picked,display).answer,/other/);
+        assert.match(run(picked.replace('nth(2)','nth(4)'),display).answer,/empty/);
         assert.throws(()=>run(ordinal.replace('nth(2)','nth(0)')),/positive integer/);
         assert.throws(()=>run(ordinal.replace('order_by(asc(all.id)) |> ','')),/order_by/);
         const byTenant = tenants + `
