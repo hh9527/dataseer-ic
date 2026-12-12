@@ -14,8 +14,10 @@ const path = join(directory, 'fixture.sqlite');
 const db = new DatabaseSync(path);
 try {
     db.exec(`
-        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT);
-        INSERT INTO EntNetworkElementView VALUES
+        CREATE TABLE V_TENANT(REL_TENANT_ID TEXT, TENANT_NAME TEXT);
+        INSERT INTO V_TENANT VALUES ('tenant','甲'), ('empty','乙'), ('other','丙');
+        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT);
+        INSERT INTO EntNetworkElementView(id,sn,name,tenantId,classification) VALUES
           ('sw-a', 'sn-a', '同名交换机', 'tenant', 'LSW'),
           ('sw-b', 'sn-b', '同名交换机', 'tenant', 'LSW');
         CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
@@ -25,11 +27,11 @@ try {
           (3, 'sw-b', 'NetworkElement', 'tenant', 1),
           (4, 'server-1', 'PhysicalServer', 'tenant', 0),
           (5, 'missing', 'PhysicalServer', 'tenant', 0);
-        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT);
+        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT, classification TEXT);
         CREATE TABLE ServerDeviceKPI(resId TEXT, tenantId TEXT, ts TEXT, memUsage REAL);
         CREATE TABLE PhysicalServerFan(id TEXT, parentResId TEXT, name TEXT);
         WITH RECURSIVE devices(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM devices WHERE n < 502)
-        INSERT INTO PhysicalServerView SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant', NULL FROM devices;
+        INSERT INTO PhysicalServerView(id,oriResId,name,tenantId,sn) SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant', NULL FROM devices;
         INSERT INTO ServerDeviceKPI SELECT id, tenantId, '2026-12-11T00:00:00.000Z', 99
             FROM PhysicalServerView WHERE id != 'server-501';
         INSERT INTO ServerDeviceKPI VALUES
@@ -78,6 +80,38 @@ data alarm_names = query_remote! {
     rows |> order_by(asc(rows.csn)) |> truncate(5)
 };`;
         const options = { ...integration.options };
+        const run = (body, figure = 'Table(data=r)') => resolve(check(
+            'data r=query_remote! {' + body + '};answer tree! {Answer [' + figure + ']};',
+            integration.checker, options), {}, {contextContractId: options.contextContractId, model: integration.executor});
+        const devices = 'let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);';
+        const tenants = devices + 'let t=from(ic::TENANT);';
+        const byTenant = tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by({id:t.tenant_id});
+            let c=g |> project({id:g.id,n:count()});
+            let a=from(ic::TENANT);
+            let allrows=a |> project({tid:a.tenant_id});
+            let z=allrows |> left_join(c,allrows.tid == c.id);
+            let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
+            o |> order_by(asc(o.tenant)) |> top(10)`;
+        assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);
+        assert.throws(() => run(byTenant.replace('(z.n |> unwrap_or(0))','z.n')), /nonnullable operands/);
+        assert.throws(() => run(byTenant.replace('* 2','+ z.tid')), /same business type/);
+        const matching = tenants + `
+            let a=t |> exists(ic::DEVICE_BELONGS_TO_TENANT,d,t,d.resource_kind == ic::ResourceKind::Server);
+            let o=a |> project({id:t.tenant_id});
+            o |> order_by(asc(o.id)) |> top(10)`;
+        assert.deepEqual(run(matching).values.r.map(row => row.id), ['tenant']);
+        const singleHit = matching.replace('d.resource_kind == ic::ResourceKind::Server','d.name == "同名交换机"');
+        assert.deepEqual(run(singleHit).values.r.map(row => row.id), ['tenant']);
+        assert.deepEqual(run(singleHit.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
+        assert.deepEqual(run(matching.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
+        const classes = devices + `
+            let g=d |> group_by({kind:d.resource_kind});
+            let o=g |> project({kind:g.kind,n:count()});
+            o |> order_by(desc(o.n))`;
+        assert.match(run(classes).answer,/网络设备/);
+        assert.match(run(classes,'PieChart(data=r,spec={x:$.kind,value:$.n})').dataDocument,/服务器/);
         const program = check(switches + fans + alarmNames +
             'answer tree! { Answer [Table(data=switches), Table(data=fans), Table(data=alarm_names)] };',
             integration.checker, options);
