@@ -117,6 +117,15 @@ data alarm_names = query_remote! {
         assert.deepEqual(run(duplicates).values.r,[{n:503}]);
         assert.deepEqual(run(duplicates.replace('semi_join','anti_join')).values.r,[{n:0}]);
         const tenants = devices + 'let t=from(ic::TENANT);';
+        const fd=`
+            let d=from(ic::NETWORK_DEVICE);
+            let t=from(ic::TENANT);
+            let j=d |> connect(allow_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by(d);
+            let x=g |> project({id:d.device_id,status:d.unified_status,tenant:t.tenant_name,n:count()});
+            x |> order_by(asc(x.id)) |> top(10)`;
+        assert.deepEqual(run(fd).values.r.map(r=>[r.tenant,r.n]),[['甲',1],['甲',1]]);
+        assert.throws(()=>run(fd.replace('group_by(d)','group_by(allow_none(t))')));
         const ordinal='let t=from(ic::TENANT); let all=t |> project({id:t.tenant_id}); all |> order_by(asc(all.id)) |> nth(2)';
         assert.deepEqual(run(ordinal).values.r,[{id:'other'}]);
         assert.deepEqual(run(ordinal.replace('nth(2)','nth(4)')).values.r,[]);
