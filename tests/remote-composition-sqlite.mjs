@@ -117,6 +117,11 @@ data alarm_names = query_remote! {
         assert.deepEqual(run(duplicates).values.r,[{n:503}]);
         assert.deepEqual(run(duplicates.replace('semi_join','anti_join')).values.r,[{n:0}]);
         const tenants = devices + 'let t=from(ic::TENANT);';
+        const ordinal='let t=from(ic::TENANT); let all=t |> project({id:t.tenant_id}); all |> order_by(asc(all.id)) |> nth(2)';
+        assert.deepEqual(run(ordinal).values.r,[{id:'other'}]);
+        assert.deepEqual(run(ordinal.replace('nth(2)','nth(4)')).values.r,[]);
+        assert.throws(()=>run(ordinal.replace('nth(2)','nth(0)')),/positive integer/);
+        assert.throws(()=>run(ordinal.replace('order_by(asc(all.id)) |> ','')),/order_by/);
         const byTenant = tenants + `
             let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by({id:t.tenant_id});
@@ -127,6 +132,7 @@ data alarm_names = query_remote! {
             let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
             o |> order_by(asc(o.tenant)) |> top(10)`;
         assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);
+        assert.deepEqual(run(byTenant.replace('top(10)','nth(2)')).values.r,[{tenant:'other',n:0}]);
         const byIdentity = byTenant.replace('group_by({id:t.tenant_id})','group_by(t)')
             .replace('id:g.id','id:t.tenant_id');
         assert.deepEqual(run(byIdentity).values.r,run(byTenant).values.r);
