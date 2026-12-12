@@ -323,6 +323,7 @@ test-composition:
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/typed-expression-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/observations-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
+    node tests/link-site-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
