@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
+import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
+import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+
+const model = process.argv[2];
+assert.ok(model, 'Usage: node tests/typed-expression-sqlite.mjs MODEL_WASM');
+const directory = mkdtempSync(join(tmpdir(), 'typed-expr-'));
+const database = join(directory, 'fixture.sqlite');
+try {
+    const db = new DatabaseSync(database);
+    db.exec(`
+        CREATE TABLE V_SITE(CREATE_TIME INTEGER);
+        INSERT INTO V_SITE VALUES (900),(1200),(NULL);
+        CREATE TABLE EntPonElement(id TEXT, name TEXT, classification TEXT, ipAddress TEXT, manufactureDate TEXT, alias TEXT, projectId TEXT, unifiedStatus INTEGER, manufacturer TEXT, parentOltResId TEXT, tenantId TEXT, productName TEXT, refParentSubnet TEXT);
+        INSERT INTO EntPonElement(id,name,classification,ipAddress,manufactureDate) VALUES
+            ('a','A','ne.category.olt','10.0.0.1','2025-03-01'),
+            ('b','B','ne.category.pon.onu',NULL,NULL),
+            ('c','C',NULL,'192.0.2.1','2024-09-01');
+        CREATE TABLE PonDeviceKPI(resId TEXT, parentId TEXT, ts TEXT, nePingRespTime REAL, neContrlableRate REAL, cpuUsage REAL, memUsage REAL);
+        INSERT INTO PonDeviceKPI(resId,parentId,ts) VALUES
+            ('a','a','2026-01-01T01:00:00.000Z'),
+            ('c','c','2026-01-02T01:00:00.000Z');
+    `);
+    db.close();
+    const {checker, executor, options, close} = await createIntegration({model, database});
+    try {
+        const run = body => {
+            const source = 'data r=query_remote! {\n' + body + '\n};answer tree! {Answer [Table(data=r)]};';
+            const checked = check(source, checker, options);
+            return resolve(checked, {}, {contextContractId: options.contextContractId, model: executor}).values.r;
+        };
+        const subnet = `let o=from(ic::PON_DEVICE);
+let k=from(ic::PON_DEVICE_KPI);
+k |> exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0.0/8") |> unwrap_or(False))
+|> group_by({}) |> project({n:count()})`;
+        assert.throws(() => run(subnet), /L4:53: in_subnet requires an IPv4 dimension.*ip_address \(String\)\s+表达式：o.ip_address/);
+        assert.deepEqual(run(subnet.replace('o.ip_address', 'o.ip_address_ipv4')), [{n:1}]);
+        const extrema = (dataset, member) => run(`let k=from(ic::${dataset});
+            k |> group_by({}) |> project({lo:min(k.${member}),hi:max(k.${member})})`);
+        assert.deepEqual(extrema('PON_DEVICE_KPI','ts'), [{lo:'2026-01-01T01:00:00.000Z',hi:'2026-01-02T01:00:00.000Z'}]);
+        assert.deepEqual(extrema('PON_DEVICE','manufacture_date'), [{lo:'2024-09-01',hi:'2025-03-01'}]);
+        assert.deepEqual(extrema('SITE','create_time'), [{lo:900,hi:1200}]);
+        assert.throws(() => extrema('SITE','site_id'), /min requires Min/);
+
+        const from = 'let d=from(ic::PON_DEVICE);';
+        const conditional = 'case_when(is_some(d.ip_address),d.ip_address,d.pon_name)';
+        const select = expr => run(from+`let x=d |> project({v:${expr}}); x |> order_by(asc(x.v)) |> top(5)`);
+        assert.deepEqual(select(conditional), [{v:'10.0.0.1'},{v:'192.0.2.1'},{v:'B'}]);
+        assert.throws(() => select(conditional.replace('d.pon_name','1')), /case_when branches/);
+        const grouped = from+`
+            let p=d |> project({type:d.pon_class});
+            let g=p |> group_by({cat:allow_none(case_when((p.type == ic::PonClass::Olt) |> unwrap_or(False),ic::PonClass::Onu,p.type))});
+            let x=g |> project({c:g.cat,n:count()});
+            x |> order_by(desc(x.n))`;
+        assert.deepEqual(run(grouped), [{c:{tag:'Onu'},n:2},{c:null,n:1}]);
+        assert.deepEqual(run(grouped.replace('allow_none','deny_none')), [{c:{tag:'Onu'},n:2}]);
+        assert.throws(() => run(grouped.replace(' |> unwrap_or(False)','')), /case_when condition requires a nonnullable Bool/);
+        assert.throws(() => run(grouped.replace('d |> project','d |> filter(is_some(d.pon_class)) |> project')
+            .replace(' |> unwrap_or(False)','')), /case_when condition requires a nonnullable Bool/);
+        assert.deepEqual(run(from+'d |> group_by({}) |> project({label:case_when(count() > 0, "yes", "no")})'), [{label:'yes'}]);
+    } finally { await close(); }
+} finally { rmSync(directory, {recursive:true,force:true}); }
+console.log('Typed scalar expressions, explicit null policies, time extrema and nested source spans passed');
