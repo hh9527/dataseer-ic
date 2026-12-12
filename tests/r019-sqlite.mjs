@@ -1,3 +1,4 @@
+// R019 → D1-035
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
@@ -7,41 +8,40 @@ import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
 const [model, path] = process.argv.slice(2);
 assert.ok(model && path, 'Usage: node tests/r019-sqlite.mjs MODEL_WASM DB_SQLITE');
 const integration = await createIntegration({model, database:path});
-const db = new DatabaseSync(':memory:');
 try {
     const source = `
-data network_total = query_remote! {
+data network = query_remote! {
     let nsite = from(ic::SITE);
     let network = from(ic::NETWORK_DEVICE);
     let slot = from(ic::NETWORK_SLOT);
-    slot
+    let seen = slot
         |> filter((slot.function_type == ic::NetworkSlotFunctionType::Fan) |> unwrap_or(False))
         |> connect(deny_none(ic::NETWORK_DEVICE_HAS_NETWORK_SLOT), network, slot)
         |> exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE, network, nsite, (nsite.site_name == "江州总部") |> unwrap_or(False))
-        |> group_by({}) |> project({n:count()}) |> into_opt()
+        |> project({id:slot.slot_id, name:slot.slot_name, status:slot.unified_health_status});
+    seen |> order_by(asc(seen.id)) |> truncate(110)
 };
-data server_total = query_remote! {
+data server = query_remote! {
     let psite = from(ic::SITE);
     let server = from(ic::SERVER_DEVICE);
     let sfan = from(ic::SERVER_FAN);
-    sfan
+    let seen = sfan
         |> connect(deny_none(ic::FAN_PARENT_SERVER), sfan, server)
         |> exists(ic::SERVER_LOCATED_AT_SITE, server, psite, (psite.site_name == "江州总部") |> unwrap_or(False))
-        |> group_by({}) |> project({n:count()}) |> into_opt()
+        |> project({id:sfan.server_fan_id, name:sfan.server_fan_name, status:sfan.unified_health_status});
+    seen |> order_by(asc(seen.id)) |> truncate(110)
 };
-data storage_total = query_remote! {
+data storage = query_remote! {
     let ssite = from(ic::SITE);
     let storage = from(ic::STORAGE_DEVICE);
     let tfan = from(ic::STORAGE_FAN);
-    tfan
+    let seen = tfan
         |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN), storage, tfan)
         |> exists(ic::STORAGE_DEVICE_SITE, storage, ssite, (ssite.site_name == "江州总部") |> unwrap_or(False))
-        |> group_by({}) |> project({n:count()}) |> into_opt()
+        |> project({id:tfan.id, name:tfan.name, status:tfan.unified_health_status});
+    seen |> order_by(asc(seen.id)) |> truncate(110)
 };
-data matched = (map_opt(network_total, $.n) |> unwrap_or(0))
-    + (map_opt(server_total, $.n) |> unwrap_or(0))
-    + (map_opt(storage_total, $.n) |> unwrap_or(0));
-answer tree! { Answer [if matched > 0 [p [Lit(value="R019")]] else [p [Lit(value="empty")]]] };
+answer tree! { Answer [Table(data=network), Table(data=server), Table(data=storage)] };
 `;
     const program = check(source, integration.checker, {...integration.options});
     const result = resolve(program, {}, {
@@ -50,34 +50,29 @@ answer tree! { Answer [if matched > 0 [p [Lit(value="R019")]] else [p [Lit(value
     });
     const reference = new DatabaseSync(path, {readOnly:true});
     try {
-        const {n} = reference.prepare(`
-            WITH headquarters AS (SELECT SITE_ID FROM V_SITE WHERE NAME = '江州总部')
-            SELECT (
-                SELECT count(*) FROM EnterpriseSlot f
-                JOIN EntNetworkElementView d ON d.id = f.refParentNE
-                WHERE f.functionType = 'FAN' AND EXISTS (
-                    SELECT 1 FROM headquarters h WHERE h.SITE_ID IN (d.refParentSubnet, d.projectId)
-                )
-            ) + (
-                SELECT count(*) FROM PhysicalServerFan f
-                JOIN PhysicalServerView d ON d.oriResId = f.parentResId
-                WHERE EXISTS (
-                    SELECT 1 FROM headquarters h WHERE h.SITE_ID IN (d.refParentSubnet, d.projectId)
-                )
-            ) + (
-                SELECT count(*) FROM SYS_Fan f
-                JOIN HuaweiStorageDevice d ON d.id = f.parentResId
-                WHERE EXISTS (
-                    SELECT 1 FROM headquarters h WHERE h.SITE_ID IN (d.parentResId, d.projectId)
-                )
-            ) AS n
-        `).get();
-        assert.ok(n > 0, 'Fixture must exercise a non-empty scalar result');
-        assert.equal(result.values.matched, n);
+        const common = ['Unknown','Normal','Fault','Warning'];
+        const fan = [...common,'Average','Serious','Critical','Wrong','Offline'];
+        const slot = [...common,'Minor','Major','Critical','Error','Offline','Inconsistent','NoInput','Absent'];
+        const paths = [
+            ['network','EnterpriseSlot','EntNetworkElementView','d.id=f.refParentNE','d.refParentSubnet',slot],
+            ['server','PhysicalServerFan','PhysicalServerView','d.oriResId=f.parentResId','d.refParentSubnet',fan],
+            ['storage','SYS_Fan','HuaweiStorageDevice','d.id=f.parentResId','d.parentResId',fan]
+        ];
+        for (const [domain,parts,hosts,key,site,statuses] of paths) {
+            const expected = reference.prepare(`
+                SELECT f.id, f.name, f.unifiedHealthStatus AS status
+                FROM ${parts} f JOIN ${hosts} d ON ${key}
+                WHERE ${domain === 'network' ? "f.functionType = 'FAN' AND" : ''}
+                    EXISTS (SELECT 1 FROM V_SITE s WHERE s.NAME='江州总部' AND s.SITE_ID IN (${site},d.projectId))
+                ORDER BY f.id LIMIT 110
+            `).all().map(row => ({...row, status:row.status === null ? null : {tag:statuses[row.status]}}));
+            assert.ok(expected.length > 0, `Fixture must exercise ${domain} fans`);
+            assert.deepEqual(result.values[domain], expected);
+            console.log(domain, expected.length);
+        }
     } finally {
         reference.close();
     }
 } finally {
-    db.close();
     await integration.close();
 }
