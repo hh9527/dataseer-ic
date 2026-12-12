@@ -48,6 +48,31 @@ k |> exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0.0/8") 
         assert.throws(() => extrema('SITE','site_id'), /min requires Min/);
 
         const from = 'let d=from(ic::PON_DEVICE);';
+        const partition = `let a=from(ic::PON_DEVICE);
+let b=from(ic::PON_DEVICE);
+let details=a |> project({device:a.pon_id});
+let ranked0=b |> group_by(b) |> project({ranked_device:b.pon_id,n:count()});
+let ranked=ranked0 |> order_by(asc(ranked0.ranked_device)) |> top(5);
+let joined=details |> left_join(ranked,details.device == ranked.ranked_device);
+let matched=joined |> filter(is_some(joined.ranked_device));
+matched |> truncate_per({device:matched.device},asc(matched.device),4)
+  |> order_by(asc(matched.device)) |> top(20)`;
+        const unfiltered = partition.replace('joined |> filter(is_some(joined.ranked_device))','joined');
+        for (const query of [partition,unfiltered.replace('left_join','semi_join')]) {
+            assert.equal(run(query).length, 3);
+            assert.throws(() => run(query.replace('top(20)','top(19)')), /truncate_per requires a final limit.*20/);
+        }
+        for (const query of [unfiltered, unfiltered.replace('left_join','anti_join'),
+            partition.replace('is_some(joined.ranked_device)','is_some(joined.ranked_device) || is_none(joined.ranked_device)')]) {
+            assert.throws(() => run(query), /truncate_per requires a proven partition count bound/);
+        }
+        const leaf = `let d=from(ic::PON_DEVICE);
+let rows=d |> project({id:d.pon_id,kind:d.pon_class});
+rows |> truncate_per({kind:rows.kind},asc(rows.id),1)
+ |> order_by(asc(rows.id)) |> top(4)`;
+        assert.equal(run(leaf).length, 3);
+        assert.throws(() => run(leaf.replace('top(4)','top(3)')), /truncate_per requires a final limit.*4/);
+        assert.throws(() => run(leaf.replace('kind:rows.kind','id:rows.id')), /partition count bound/);
         const conditional = 'case_when(is_some(d.ip_address),d.ip_address,d.pon_name)';
         const select = expr => run(from+`let x=d |> project({v:${expr}}); x |> order_by(asc(x.v)) |> top(5)`);
         assert.deepEqual(select(conditional), [{v:'10.0.0.1'},{v:'192.0.2.1'},{v:'B'}]);
