@@ -319,6 +319,9 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
+test-composition:
+    node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
+
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
     node --test tests/install-profile.test.mjs

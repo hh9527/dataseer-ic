@@ -6,6 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
 import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { infoContracts } from '../vendors/dari/packages/dari-model/src/dari-info-contract.ts';
+import { renderInfo } from '../vendors/dari/packages/dari-model/src/info-receipt.ts';
 
 const [model] = process.argv.slice(2);
 assert.ok(model, 'Usage: node tests/remote-composition-sqlite.mjs MODEL_WASM');
@@ -14,8 +16,10 @@ const path = join(directory, 'fixture.sqlite');
 const db = new DatabaseSync(path);
 try {
     db.exec(`
-        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT);
-        INSERT INTO EntNetworkElementView VALUES
+        CREATE TABLE V_TENANT(REL_TENANT_ID TEXT, TENANT_NAME TEXT);
+        INSERT INTO V_TENANT VALUES ('tenant','甲'), ('empty','乙'), ('other','丙');
+        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT);
+        INSERT INTO EntNetworkElementView(id,sn,name,tenantId,classification) VALUES
           ('sw-a', 'sn-a', '同名交换机', 'tenant', 'LSW'),
           ('sw-b', 'sn-b', '同名交换机', 'tenant', 'LSW');
         CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
@@ -25,11 +29,11 @@ try {
           (3, 'sw-b', 'NetworkElement', 'tenant', 1),
           (4, 'server-1', 'PhysicalServer', 'tenant', 0),
           (5, 'missing', 'PhysicalServer', 'tenant', 0);
-        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT);
+        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT, classification TEXT);
         CREATE TABLE ServerDeviceKPI(resId TEXT, tenantId TEXT, ts TEXT, memUsage REAL);
         CREATE TABLE PhysicalServerFan(id TEXT, parentResId TEXT, name TEXT);
         WITH RECURSIVE devices(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM devices WHERE n < 502)
-        INSERT INTO PhysicalServerView SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant', NULL FROM devices;
+        INSERT INTO PhysicalServerView(id,oriResId,name,tenantId,sn) SELECT 'server-'||n, 'raw-'||n, 'server-'||n, 'tenant', NULL FROM devices;
         INSERT INTO ServerDeviceKPI SELECT id, tenantId, '2026-12-11T00:00:00.000Z', 99
             FROM PhysicalServerView WHERE id != 'server-501';
         INSERT INTO ServerDeviceKPI VALUES
@@ -78,6 +82,78 @@ data alarm_names = query_remote! {
     rows |> order_by(asc(rows.csn)) |> truncate(5)
 };`;
         const options = { ...integration.options };
+        const run = (body, figure = 'Table(data=r)', params = '') => resolve(check(
+            params + 'data r=query_remote! {' + body + '};answer tree! {Answer [' + figure + ']};',
+            integration.checker, options), {}, {contextContractId: options.contextContractId, model: integration.executor});
+        const devices = 'let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);';
+        const filtered = devices + 'd |> filter(d.resource_kind != excluded) |> group_by({}) |> project({n:count()})';
+        for (const variant of ['Server','NetworkDevice']) {
+            const value = 'ic::ResourceKind::' + variant;
+            const actual = run(filtered, undefined, 'data excluded=' + value + ';').values.r;
+            assert.deepEqual(actual,run(filtered.replace('excluded',value)).values.r);
+            assert.deepEqual(Object.keys(actual[0]),['n']);
+        }
+        assert.throws(()=>run(filtered, undefined, 'data excluded="Server";'), /same business type/);
+        const tenants = devices + 'let t=from(ic::TENANT);';
+        const byTenant = tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by({id:t.tenant_id});
+            let c=g |> project({id:g.id,n:count()});
+            let a=from(ic::TENANT);
+            let allrows=a |> project({tid:a.tenant_id});
+            let z=allrows |> left_join(c,allrows.tid == c.id);
+            let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
+            o |> order_by(asc(o.tenant)) |> top(10)`;
+        assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);
+        const byIdentity = byTenant.replace('group_by({id:t.tenant_id})','group_by(t)')
+            .replace('id:g.id','id:t.tenant_id');
+        assert.deepEqual(run(byIdentity).values.r,run(byTenant).values.r);
+        const double = tenants.replace(devices,'let d=from(ic::NETWORK_DEVICE);') + `
+            let j=d |> connect(deny_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by({owner:t,device:d});
+            let o=g |> project({id:g.device.device_id,tenant:g.owner.tenant_name,n:count()});
+            o |> order_by(asc(o.id)) |> top(10)`;
+        assert.deepEqual(run(double).values.r.map(row=>[row.id,row.tenant,row.n]),[['sw-a','甲',1],['sw-b','甲',1]]);
+        const withName = byIdentity.replace('group_by(t)','group_by({owner:t})')
+            .replace('id:t.tenant_id','id:g.owner.tenant_id,label:g.owner.tenant_name');
+        assert.deepEqual(run(withName).values.r,run(byTenant).values.r);
+        const mixed = withName.replace('{owner:t}', '{owner:t,kind:d.resource_kind}')
+            .replace('label:g.owner.tenant_name','label:g.owner.tenant_name,kind:g.kind');
+        assert.throws(()=>run(mixed),/proven unique right key/);
+        const byKind = mixed.slice(0,mixed.indexOf('let a=from'))+'c |> order_by(desc(c.n)) |> top(10)';
+        assert.deepEqual(run(byKind).values.r.map(r=>[r.id,r.kind.tag,r.n]),
+            [['tenant','Server',502],['tenant','NetworkDevice',2]]);
+        assert.throws(()=>run(byKind.replace('g.owner.tenant_name','g.owner.not_a_member')),/does not determine/);
+        assert.throws(() => run(byTenant.replace('(z.n |> unwrap_or(0))','z.n')), /nonnullable operands/);
+        assert.throws(() => run(byTenant.replace('* 2','+ z.tid')), /same business type/);
+        const matching = tenants + `
+            let a=t |> exists(ic::DEVICE_BELONGS_TO_TENANT,d,t,d.resource_kind == ic::ResourceKind::Server);
+            let o=a |> project({id:t.tenant_id});
+            o |> order_by(asc(o.id)) |> top(10)`;
+        assert.deepEqual(run(matching).values.r.map(row => row.id), ['tenant']);
+        const singleHit = matching.replace('d.resource_kind == ic::ResourceKind::Server','d.name == "同名交换机"');
+        assert.deepEqual(run(singleHit).values.r.map(row => row.id), ['tenant']);
+        assert.deepEqual(run(singleHit.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
+        assert.deepEqual(run(matching.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
+        const classes = devices + `
+            let g=d |> group_by({kind:d.resource_kind});
+            let o=g |> project({kind:g.kind,n:count()});
+            o |> order_by(desc(o.n))`;
+        assert.match(run(classes).answer,/网络设备/);
+        assert.match(run(classes,'PieChart(data=r,spec={x:$.kind,value:$.n})').dataDocument,/服务器/);
+        for (const symbol of ['ic::ResourceKind','ic::ResourceClass']) {
+            const type = integration.checker.types[symbol];
+            const contracts = infoContracts(integration.checker, [
+                {id:symbol,kind:'Symbol',symbol}, {id:type.name,kind:'Type',type:type.name}
+            ]);
+            const contract = contracts[symbol].typeContract;
+            assert.deepEqual(contract,contracts[type.name]);
+            const info = renderInfo({}, {data:{items:[{id:symbol,kind:'Type',facts:{},dari:contract}]}})[0].text;
+            for (const variant of type.codec.variants) {
+                const label = type.codec.variantLabels[variant];
+                assert.ok(label && info.includes(variant+', # '+label),symbol+'::'+variant);
+            }
+        }
         const program = check(switches + fans + alarmNames +
             'answer tree! { Answer [Table(data=switches), Table(data=fans), Table(data=alarm_names)] };',
             integration.checker, options);
@@ -104,6 +180,68 @@ data rows = query_remote! {
 };
 answer tree! { Answer [] };`;
         assert.throws(() => check(unbounded, integration.checker, options), /proven result bound/);
+        db.exec(`UPDATE V_TENANT SET TENANT_NAME='甲' WHERE REL_TENANT_ID='other';
+                 UPDATE EntNetworkElementView SET tenantId='other' WHERE id='sw-a'`);
+        const names = tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by(t);
+            let o=g |> project({name:t.tenant_name});
+            o |> order_by(asc(o.name)) |> top(10)`;
+        assert.deepEqual(run(names).values.r.map(row => row.name),['甲','甲']);
+        assert.deepEqual(run(byIdentity).values.r.map(row => row.n),[0,1,503]);
+        db.exec("UPDATE V_TENANT SET TENANT_NAME=NULL WHERE REL_TENANT_ID='other'");
+        const filterRows = predicate => run(`
+            let t=from(ic::TENANT);
+            let f=t |> filter(${predicate});
+            let o=f |> project({name:t.tenant_name});
+            o |> order_by(asc(o.name)) |> top(10)`).values.r;
+        const unknown = 't.tenant_name == "甲"';
+        // Both serials are present (Option(String)); both product names are NULL.
+        const matched = predicate => run(`
+            let a=from(ic::NETWORK_DEVICE);
+            let f=a |> filter(${predicate});
+            let o=f |> project({sn:a.sn});
+            o |> order_by(asc(o.sn)) |> top(10)`).values.r.map(r=>r.sn);
+        for (const [op, right, expected] of [
+            ['||','True',true], ['||','a.sn == "sn-a"',true],
+            ['&&','True',null], ['&&','a.sn == "sn-a"',null],
+            ['&&','False',false], ['&&','a.sn == "sn-b"',false],
+            ['||','False',null], ['||','a.sn == "sn-b"',null],
+        ]) {
+            const expr = `a.product_name == "A" ${op} ${right}`;
+            assert.equal(matched('deny_none('+expr+')').includes('sn-a'),expected===true,expr);
+            assert.equal(matched('allow_none('+expr+')').includes('sn-a'),expected!==false,expr);
+        }
+        assert.throws(() => filterRows(unknown),/Option\(Bool\)/);
+        assert.deepEqual(filterRows('deny_none('+unknown+')'),filterRows('('+unknown+') |> unwrap_or(False)'));
+        assert.deepEqual(filterRows('allow_none('+unknown+')'),filterRows('('+unknown+') |> unwrap_or(True)'));
+        const distribution = (key, output) => tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let g=j |> group_by({name:${key}});
+            let o=g |> project({name:${output},n:count()});
+            o |> order_by(desc(o.n)) |> top(10)`;
+        const kept = distribution('allow_none(t.tenant_name)','g.name');
+        const excluded = distribution('deny_none(t.tenant_name)','g.name');
+        const projected = distribution('t.tenant_name','deny_none(g.name)');
+        const direct = tenants + `
+            let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
+            let o=j |> project({name:deny_none(t.tenant_name)});
+            o |> order_by(asc(o.name)) |> truncate(10)`;
+        assert.match(run(direct).answer,/共 503 条，展示 10 条/);
+        db.exec("UPDATE EntNetworkElementView SET tenantId=NULL WHERE id='sw-a'");
+        const optional = byKind.replace('deny_none(ic::','allow_none(ic::');
+        assert.throws(()=>run(optional),/Optional identity requires/);
+        const keep = optional.replace('owner:t','owner:allow_none(t)');
+        const onlyMatched = optional.replace('owner:t','owner:deny_none(t)');
+        assert.deepEqual(run(keep).values.r.filter(r=>r.id===null).map(r=>r.n),[1]);
+        assert.equal(run(onlyMatched).values.r.reduce((n,row)=>n+row.n,0),503);
+        db.exec("UPDATE EntNetworkElementView SET tenantId='other' WHERE id='sw-a'");
+        assert.deepEqual(run(kept).values.r.map(row=>row.n),[503,1]);
+        for(const body of [excluded,projected]){
+            assert.deepEqual(run(body).values.r.map(row=>row.n),[503]);
+            const plan=check('data r=query_remote! {'+body+'};answer tree! {Answer [Table(data=r)]};',integration.checker,options);
+            assert.equal(plan.bindings.get('r').result.element.fields.name.kind,'scalar');
+        }
         console.log('Remote projection, zero fill, partition ranking, and final row bounds passed');
     } finally {
         await integration.close();
