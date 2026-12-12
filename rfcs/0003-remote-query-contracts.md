@@ -5,7 +5,8 @@
 ## 职责
 
 - 模型发布资源集合、观测量、来源身份、候选关系、基数和单位。检索和编译读取相同声明
-- Dari 绑定节点、保留源位置、展开抽象集合和模型声明的多跳路径。引用按节点身份区分，同名设备不得归并
+- Dari 绑定节点、保留源位置、按模型返回的分支决策绑定抽象成员和多跳路径。引用按节点身份区分，同名设备不得归并
+- 抽象集合由模型按成员常量、关系覆盖和端点空值策略裁剪。宿主保留表达式位置，联合列对齐后再处理显式排空
 - Telora 以 TypeCapabilities 判断运算能力，检查标量表达式与条件分支。显式排空改变结果类型，筛选谓词只决定行的保留
 - PlanSummary 传播行数、完整键、列值域和关联匹配上界。列数、行数和分区数分别证明
 - 叶查询按方言渲染。组合算子使用 rel_plan 共享渲染逻辑，保留叶查询参数次序。UQL 按表达式出现次数重述绑定
@@ -18,6 +19,6 @@
 
 ## 验收与边界
 
-运行 `just test-composition` 核验组合、表达式、观测与多路径关系。用 `python3 tests/semijoin-plan.py` 对照 SQLite 执行计划。模型仓的 `just check-link` 和 `just test-uql-all` 分别核对物理来源与 UQL 参考语义。
+运行 `just test-composition` 核验组合、表达式、观测与多路径关系。用 `just test-query-exam <database>` 核对带时钟快照的十二道题。用 `python3 tests/semijoin-plan.py` 对照 SQLite 执行计划。模型仓的 `just check-link` 和 `just test-uql-all` 分别核对物理来源与 UQL 参考语义。
 
 v4 的 source 递归表示扫描、联合、重分组和身份关联。每个子计划在局部 WITH 作用域内绑定，宿主只按片段顺序编码参数。PostgreSQL 16 与 SQLite 已对照验证，UQL 使用参考执行，不覆盖 OneQuery 真机。模型缺少来源证据的时间单位及业务定义保留为待确认项。

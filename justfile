@@ -320,10 +320,15 @@ install-profile deploy_port role="candidate":
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
 test-composition:
+    node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/typed-expression-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/observations-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/link-site-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
+
+# 对照与数据库同名的 .json 快照时钟，逐题核验正式卷查询。
+test-query-exam database:
+    @for suite in r001 r010 r011 r019 r025 exam-199; do node tests/$suite-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm "{{database}}" || exit 1; done
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
