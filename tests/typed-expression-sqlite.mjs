@@ -14,6 +14,9 @@ const database = join(directory, 'fixture.sqlite');
 try {
     const db = new DatabaseSync(database);
     db.exec(`
+        CREATE TABLE SYS_StorageDisk(id TEXT, diskId TEXT, unifiedHealthStatus TEXT, vendor TEXT, tenantId TEXT, name TEXT, description TEXT, virtualDisk TEXT, parentResId TEXT, devRole TEXT, bomId TEXT, barCode TEXT, role TEXT, totalCapacity TEXT, remainLife TEXT, wearRate TEXT, speed TEXT, sn TEXT, firmware TEXT, slotNumber TEXT, projectId TEXT, logicalType TEXT, diskType TEXT);
+        INSERT INTO SYS_StorageDisk(id,totalCapacity) VALUES ('a','00042'),('b','-1'),('c','9223372036854775808'),
+            ('d','123' || char(0) || 'bad'),('e','１２'),('f',NULL),('g','0'),('h','45MB');
         CREATE TABLE V_SITE(CREATE_TIME INTEGER);
         INSERT INTO V_SITE VALUES (900),(1200),(NULL);
         CREATE TABLE EntPonElement(id TEXT, name TEXT, classification TEXT, ipAddress TEXT, manufactureDate TEXT, alias TEXT, projectId TEXT, unifiedStatus INTEGER, manufacturer TEXT, parentOltResId TEXT, tenantId TEXT, productName TEXT, refParentSubnet TEXT);
@@ -38,8 +41,14 @@ try {
 let k=from(ic::PON_DEVICE_KPI);
 k |> exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0.0/8") |> unwrap_or(False))
 |> group_by({}) |> project({n:count()})`;
-        assert.throws(() => run(subnet), /L4:53: in_subnet requires an IPv4 dimension.*ip_address \(String\)\s+表达式：o.ip_address/);
+        assert.throws(() => run(subnet), /L4:53: in_subnet requires an IPv4 dimension.*ip_address \(String\).*ip_address_ipv4\s+表达式：o.ip_address/);
+        assert.throws(() => run(subnet.replace('o.ip_address', 'o.pon_name')),
+            /L4:53: in_subnet requires an IPv4 dimension.*pon_name \(String\)\s+表达式：o.pon_name/);
         assert.deepEqual(run(subnet.replace('o.ip_address', 'o.ip_address_ipv4')), [{n:1}]);
+        const disks = 'let d=from(ic::STORAGE_DISK);';
+        const capacity = disks + 'let rows=d |> project({id:d.storage_disk_id, capacity:d.total_capacity_mb}); rows |> order_by(asc(rows.id)) |> top(8)';
+        assert.deepEqual(run(capacity).map(row => row.capacity), [42,null,null,null,null,null,0,null]);
+        assert.deepEqual(run(disks + 'd |> filter((d.total_capacity_mb > ic::DiskCapacity(10)) |> unwrap_or(False)) |> group_by({}) |> project({n:count()})'), [{n:1}]);
         const extrema = (dataset, member) => run(`let k=from(ic::${dataset});
             k |> group_by({}) |> project({lo:min(k.${member}),hi:max(k.${member})})`);
         assert.deepEqual(extrema('PON_DEVICE_KPI','ts'), [{lo:'2026-01-01T01:00:00.000Z',hi:'2026-01-02T01:00:00.000Z'}]);
