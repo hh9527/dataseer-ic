@@ -94,6 +94,28 @@ data alarm_names = query_remote! {
             assert.deepEqual(Object.keys(actual[0]),['n']);
         }
         assert.throws(()=>run(filtered, undefined, 'data excluded="Server";'), /same business type/);
+        const selectedReadings = `
+            let a=from(ic::SERVER_KPI).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
+            let rows=a |> project({id:server.id,ts:k.server_kpi_ts_raw});
+            let b=from(ic::SERVER_KPI).as!(k2) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(peer);
+            let g=b |> group_by(peer);
+            let counts=g |> project({key:peer.id,n:count()});
+            let best=counts |> order_by(desc(counts.n),asc(counts.key)) |> top(1);
+            let sel=rows |> semi_join(best,rows.id == best.key);`;
+        const trend=selectedReadings+`
+            let buckets=sel |> group_by({time:sel.ts,device:sel.id});
+            let points=buckets |> project({time:buckets.time,device:buckets.device,n:count()});
+            points |> pivot({index:$.time,columns:$.device,values:$.n,max_rows:4,max_columns:2})`;
+        assert.deepEqual(run(trend).values.r.map(r=>[r.device,r.n]),[['server-502',1],['server-502',1]]);
+        assert.throws(()=>run(trend.replace('semi_join','anti_join')), /proven column bound/);
+        assert.throws(()=>run(trend.replace('top(1)','top(3)')), /exceeds max_columns/);
+        const total=selectedReadings+'sel |> group_by({}) |> project({n:count()})';
+        assert.deepEqual(run(total).values.r,[{n:2}]);
+        assert.deepEqual(run(total.replace('semi_join','anti_join')).values.r,[{n:501}]);
+        const duplicates=total.replace('counts |> order_by(desc(counts.n),asc(counts.key)) |> top(1)',
+            'b |> project({key:peer.id})').replace(/let g=b[^;]+;\s*let counts=g[^;]+;/,'');
+        assert.deepEqual(run(duplicates).values.r,[{n:503}]);
+        assert.deepEqual(run(duplicates.replace('semi_join','anti_join')).values.r,[{n:0}]);
         const tenants = devices + 'let t=from(ic::TENANT);';
         const byTenant = tenants + `
             let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
