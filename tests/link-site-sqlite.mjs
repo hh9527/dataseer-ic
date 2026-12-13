@@ -47,6 +47,15 @@ try {
           ('unknown','shared','fc','sv',1),
           ('null','shared','n2','pon',NULL);
     `);
+    for(const table of ['EntNetworkElementView','PhysicalServerView','HuaweiStorageDevice','EntPonElement','FCSwitchDevice']){
+        db.exec(`ALTER TABLE ${table} ADD COLUMN tenantId TEXT DEFAULT 'alarm-tenant';
+            ALTER TABLE ${table} ADD COLUMN sn TEXT;`);
+    }
+    db.exec(`UPDATE PhysicalServerView SET sn='fallback';
+        CREATE TABLE T_CURRENT_ALARM(CSN INTEGER,MEDN TEXT,TENANTID TEXT,MECATEGORY TEXT);
+        INSERT INTO T_CURRENT_ALARM VALUES(1,'n1','alarm-tenant','NetworkElement'),(2,'fallback','alarm-tenant','PhysicalServer'),
+        (3,'fc','alarm-tenant','FCSwitchDevice'),(4,'disk','alarm-tenant','HuaweiStorageDevice'),(5,'pon','alarm-tenant','EntPonElement'),
+        (6,'n1','other','NetworkElement');`);
     const integration = await createIntegration({ model, database: path });
     try {
         const source = `data rows=query_remote! {
@@ -63,6 +72,11 @@ try {
         const run = text => resolve(compile(text),{}, {
             model:integration.executor, contextContractId:integration.options.contextContractId
         }).values.rows;
+        const alarmSites=source.replace('PHYSICAL_LINK_ENDPOINT_SITE','ALARM_MAIN_DEVICE_SITE')
+            .replace('PHYSICAL_LINK','CURRENT_ALARM').replace('physical_link_id','alarm_csn')
+            .replace(/.*filter\(deny_none.*\n/,'');
+        assert.deepEqual(run(alarmSites).map(r=>[r.id,r.n]),[['a',2],['b',1],['c',2]]);
+
         assert.deepEqual(run(source), [
             {id:'a',name:'同名',n:3}, {id:'b',name:'同名',n:2}, {id:'c',name:'其他',n:1}
         ]);

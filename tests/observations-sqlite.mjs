@@ -55,6 +55,13 @@ try {
         assert.deepEqual(run(access), [
             {kind:{tag:'NetworkDevice'},id:'a',n:2}, {kind:{tag:'PonElement'},id:'b',n:2}
         ]);
+        for(const key of ['access_target_id','access_resource_kind']){
+            const tally=test=>run(`let t=from(ic::TERMINAL_DEVICE);
+                let hits=t |> filter(${test}(t.${key}));
+                hits |> group_by({}) |> project({n:count()})`)[0].n;
+            assert.equal(tally('is_some'),4);
+            assert.equal(tally('is_none'),3);
+        }
         const unmatched = run(access.replaceAll('deny_none','allow_none'));
         assert.equal(unmatched.length, 3);
         assert.deepEqual(unmatched[0], {kind:null,id:null,n:3});
