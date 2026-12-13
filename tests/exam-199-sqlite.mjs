@@ -130,9 +130,9 @@ try {
             |> filter(k.device_kpi_ts_raw >= to_datetime_utc(ctx.now-86400000) && k.device_kpi_ts_raw < to_datetime_utc(ctx.now))
             |> filter(is_some(k.device_cpu_sample));
         let g=j |> group_by(d);
-        let counts=g |> project({id:d.device_id,n:count_if(((k.device_cpu_sample > ic::CpuUtilization(98.0)) |> unwrap_or(False)))});
+        let counts=g |> project({id:d.id,n:count_if(((k.device_cpu_sample > ic::CpuUtilization(98.0)) |> unwrap_or(False)))});
         let selected=counts |> filter(counts.n > 5);
-        let points=j |> project({id:d.device_id,ts:k.device_kpi_ts_raw,cpu:k.device_cpu_sample});
+        let points=j |> project({id:d.id,ts:k.device_kpi_ts_raw,cpu:k.device_cpu_sample});
         let kept=points |> semi_join(selected,points.id == selected.id);
         kept |> order_by(asc(kept.id),asc(kept.ts)) |> truncate(110)`,`
         WITH pts AS (SELECT d.id AS id,k.ts,k.cpuUsage AS cpu FROM NetworkDeviceKPI k

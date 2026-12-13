@@ -47,10 +47,10 @@ try {
 data switches = query_remote! {
     let alarms = from(ic::CURRENT_ALARM).as!(alarm) |> connect(deny_none(ic::ALARM_MAIN_NETWORK_DEVICE)).as!(device);
     let active = alarms |> filter((alarm.alarm_cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False));
-    let grouped = active |> group_by({identity:device.device_id});
+    let grouped = active |> group_by({identity:device.id});
     let counts = grouped |> project({count_id:grouped.identity, alarm_count:count()});
     let d = from(ic::NETWORK_DEVICE);
-    let devices = d |> project({device_id:d.device_id, device_name:d.device_name});
+    let devices = d |> project({device_id:d.id, device_name:d.device_name});
     let joined = devices |> left_join(counts, devices.device_id == counts.count_id);
     let rows = joined |> project({id:joined.device_id, name:joined.device_name, n:joined.alarm_count |> unwrap_or(0)});
     rows |> order_by(asc(rows.id)) |> top(110)
@@ -107,8 +107,8 @@ data alarm_names = query_remote! {
             let points=buckets |> project({time:buckets.time,device:buckets.device,n:count()});
             points |> pivot({index:$.time,columns:$.device,values:$.n,max_rows:4,max_columns:2})`;
         assert.deepEqual(run(trend).values.r.map(r=>[r.device,r.n]),[['server-502',1],['server-502',1]]);
-        assert.throws(()=>run(trend.replace('semi_join','anti_join')), /proven column bound/);
-        assert.throws(()=>run(trend.replace('top(1)','top(3)')), /exceeds max_columns/);
+        assert.throws(()=>run(trend.replace('semi_join','anti_join')), /Pivot columns exceed max_columns/);
+        assert.throws(()=>run(trend.replace('top(1)','top(3)')), /Pivot columns exceed max_columns/);
         const total=selectedReadings+'sel |> group_by({}) |> project({n:count()})';
         assert.deepEqual(run(total).values.r,[{n:2}]);
         assert.deepEqual(run(total.replace('semi_join','anti_join')).values.r,[{n:501}]);
@@ -122,7 +122,7 @@ data alarm_names = query_remote! {
             let t=from(ic::TENANT);
             let j=d |> connect(allow_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by(d);
-            let x=g |> project({id:d.device_id,status:d.unified_status,tenant:t.tenant_name,n:count()});
+            let x=g |> project({id:d.id,status:d.unified_status,tenant:t.tenant_name,n:count()});
             x |> order_by(asc(x.id)) |> top(10)`;
         assert.deepEqual(run(fd).values.r.map(r=>[r.tenant,r.n]),[['甲',1],['甲',1]]);
         assert.throws(()=>run(fd.replace('group_by(d)','group_by(allow_none(t))')));
@@ -152,7 +152,7 @@ data alarm_names = query_remote! {
         const double = tenants.replace(devices,'let d=from(ic::NETWORK_DEVICE);') + `
             let j=d |> connect(deny_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by({owner:t,device:d});
-            let o=g |> project({id:g.device.device_id,tenant:g.owner.tenant_name,n:count()});
+            let o=g |> project({id:g.device.id,tenant:g.owner.tenant_name,n:count()});
             o |> order_by(asc(o.id)) |> top(10)`;
         assert.deepEqual(run(double).values.r.map(row=>[row.id,row.tenant,row.n]),[['sw-a','甲',1],['sw-b','甲',1]]);
         const withName = byIdentity.replace('group_by(t)','group_by({owner:t})')

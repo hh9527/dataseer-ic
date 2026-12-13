@@ -23,7 +23,7 @@ data series = query_remote! {
         ((alarms.alarm_cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False)),
         2
     ));
-    let qualified = eligible |> project({olt:candidate.pon_id});
+    let qualified = eligible |> project({olt:candidate.id});
 
     let samples = from(ic::PON_DEVICE_KPI);
     let olt = from(ic::PON_OLT);
@@ -31,7 +31,7 @@ data series = query_remote! {
         |> filter(samples.ts >= rate_start && samples.ts < rate_end)
         |> connect(deny_none(ic::PON_DEVICE_HAS_KPI), olt, samples);
     let observations = observed |> project({
-        olt:olt.pon_id,
+        olt:olt.id,
         ts:samples.ts,
         rate:samples.ne_unreachable_rate
     });

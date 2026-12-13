@@ -165,8 +165,8 @@ k |> filter(exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0
         const from = 'let d=from(ic::PON_DEVICE);';
         const partition = `let a=from(ic::PON_DEVICE);
 let b=from(ic::PON_DEVICE);
-let details=a |> project({device:a.pon_id});
-let ranked0=b |> group_by(b) |> project({ranked_device:b.pon_id,n:count()});
+let details=a |> project({device:a.id});
+let ranked0=b |> group_by(b) |> project({ranked_device:b.id,n:count()});
 let ranked=ranked0 |> order_by(asc(ranked0.ranked_device)) |> top(5);
 let joined=details |> left_join(ranked,details.device == ranked.ranked_device);
 let matched=joined |> filter(is_some(joined.ranked_device));
@@ -182,7 +182,7 @@ matched |> truncate_per({device:matched.device},asc(matched.device),4)
             assert.throws(() => run(query), /truncate_per requires a proven partition count bound/);
         }
         const leaf = `let d=from(ic::PON_DEVICE);
-let rows=d |> project({id:d.pon_id,kind:d.pon_class});
+let rows=d |> project({id:d.id,kind:d.pon_class});
 rows |> truncate_per({kind:rows.kind},asc(rows.id),1)
  |> order_by(asc(rows.id)) |> top(4)`;
         assert.equal(run(leaf).length, 3);

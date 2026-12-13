@@ -105,7 +105,7 @@ try {
         db.exec("UPDATE EntNetworkElementView SET tenantId='t' WHERE id='n2'");
         assert.deepEqual(run(nested),[{n:3}]);
         const byIdentity=`data rows=query_remote! {let d=from(ic::NETWORK_DEVICE); let g=d |> group_by({owner:d}); let r=g |> project({id:g.owner,n:count()}); r |> order_by(asc(r.id)) |> top(10)};answer tree! {Answer [Table(data=rows)]};`;
-        assert.deepEqual(run(byIdentity),run(byIdentity.replace("id:g.owner","id:g.owner.device_id")));
+        assert.deepEqual(run(byIdentity),run(byIdentity.replace("id:g.owner","id:g.owner.id")));
         const graph={datasets:{physical_link:{}},relations:{},types:{},tools:{},items:[],
             abstractDatasetUnions:integration.checker.abstractDatasetUnions};
         const route=routePoints(graph,{from:'datasets/physical_link',to:'ic::DeviceBase::ALL'}).paths[0];
