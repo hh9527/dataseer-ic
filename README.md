@@ -45,6 +45,38 @@ mise exec -- just run 10924
 
 考官在 DSH 中使用 `@local/dsh-plugin-exam`。题库由 `exam` 子模块维护，考务纪律和澄清规则见 [考官须知](exam/考官须知.md)。
 
+### 独立考官
+
+先启动本机考生 DSH。在终端把 `PORT` 设为考生端口，再运行下列命令。前台进程由 `watchexec` 管理，CLI 通过同一部署目录中的 Unix 套接字连接。需要 Linux 的 `flock`。
+
+```sh
+mise exec -- just exam-service "$PORT"
+```
+
+另一个终端使用相同的 `PORT`。每次调用输出 JSON，失败返回非零退出码。
+
+```sh
+just exam "$PORT" create s1
+just exam "$PORT" enqueue s1 _OPENING D2-014 D6-001
+just exam "$PORT" advance s1
+just exam "$PORT" wait 60
+```
+
+按每次回执的 `pending` 逐项处理。入队只追加任务，首轮 `advance` 派发开场白。题号用正式文件名去掉扩展名，周回归清单使用其中引用的正式题号。
+
+- `Completed` 表示本问结束。再次运行 `advance s1` 派下一问，直到 `decisions` 返回 `progress: finished`。
+- `Clarification` 带有相对 `exam/` 的题目路径。只按「可澄清点」回答，使用返回的待办 ID 和每个问题的 ID。示例为 `just exam "$PORT" answer s1 "$ITEM_ID" '{"unit":"按十进制换算"}'`。
+- `Approval` 需要考官审核后执行 `just exam "$PORT" approve s1 "$ITEM_ID" Allow` 或选择 `Reject`。
+- 没有待办时继续 `wait`。用 `list` 查看会话和剩余队列，用 `report s1` 生成逐问统计报告。用 `help` 查看其他命令。
+
+多会话可沿用插件的决策格式，例如 `just exam "$PORT" decide '{"items":{"s1":{"kind":"Advance"},"s2":{"kind":"Follow"}},"timeout":60}'`。决策默认立即返回，`wait` 默认等 60 秒。等待不阻塞其他 CLI。批量决策若有失败，先核对各项回执，避免重发成功项。
+
+用 `touch "${DEPLOY_ROOT:-.deploy}/$PORT/exam-service/.ctrl"` 重启考官。重启后从本地进度恢复队列和派发记录，向考生重新订阅待办。考生登录链接更换后也要重启考官。若 `list` 返回 `retryAdvance: true`，用 `advance` 复用原请求 ID 重试。已有会话可用 `attach` 接入，再通过 `decide` 发送 `Follow` 关注，接入前的派题记录不计入本服务报告。
+
+运行 `just test-exam-service` 可在 `TMPDIR` 中用模拟 DSH 验收。
+
+### 数据生成
+
 配套数据由测评子模块生成，读取选定模型版本发布的 JSON 契约：
 
 ```sh
@@ -75,7 +107,7 @@ LSP 以打开的文件为准，向上找到最近的 `dari.json` 作为工作区
 
 ```text
 .deploy/<port>/dsh/       部署与运行状态：DSH_HOME、demo-ws 工作区、run.sh、token
-.deploy/<port>/tester/    考官服务状态：state.json、exam.port、exam.pid、.ctrl
+.deploy/<port>/exam-service/    独立考官的队列、套接字、重启文件和报告
 .deploy/runs/             跑批记录（每轮一份 markdown）
 ```
 
