@@ -24,6 +24,8 @@ answer tree! { Answer [Table(data=rows)] };`;
     }).values.rows;
 }
 try {
+    const tally = condition => run(`let source=from(ic::CURRENT_ALARM); let filtered=source |> filter(${condition}); let all=filtered |> group_by({}); all |> project({n:count()})`)[0].n;
+    assert.equal(tally("is_some(source.main_device_id)") + tally("is_none(source.main_device_id)"), run("let source=from(ic::CURRENT_ALARM); let all=source |> group_by({}); all |> project({n:count()})")[0].n);
     const rankedLookup = `
         let limited = r |> ${order} |> top(5);
         let named = limited |> lookup_identity(limited.id, limited.kind, "device_name");
