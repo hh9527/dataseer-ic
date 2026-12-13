@@ -49,6 +49,30 @@ try {
             const checked = check(source, checker, options);
             return resolve(checked, {}, {contextContractId: options.contextContractId, model: executor}).values.r;
         };
+        assert.equal(checker.datasets['ic::PON_DEVICE_KPI'].members.ne_unreachable_rate.observation,true);
+        const expanded = `let d=from(ic::SERVER_DEVICE);
+            let f=from(ic::SERVER_FAN);
+            let rows=d |> connect(allow_none(ic::FAN_PARENT_SERVER),f,d)
+                |> project({id:d.id,fan:f.server_fan_name});
+            rows |> order_by(asc(rows.id),asc(rows.fan)) |> top(10)`;
+        assert.deepEqual(run(expanded).map(row=>row.fan),['F1','F2','F3','F4',null]);
+        assert.equal(run(expanded.replace('allow_none','deny_none')).length,4);
+        assert.throws(()=>run(expanded.replace('allow_none(ic::FAN_PARENT_SERVER)','ic::FAN_PARENT_SERVER')),/choose allow_none/);
+        const selected = `let d=from(ic::SERVER_DEVICE);
+            let f=from(ic::SERVER_FAN);
+            let details=d |> connect(deny_none(ic::FAN_PARENT_SERVER),f,d)
+                |> project({id:d.id,fan:f.server_fan_name});
+            let p=from(ic::SERVER_DEVICE);
+            let names=p |> project({owner:p.id,label:p.name});
+            let picked=names |> order_by(desc(names.label)) |> top(2);
+            let keys=picked |> project({key:picked.owner});
+            let hits=details |> semi_join(keys,details.id == keys.key);
+            hits |> order_by(asc(hits.fan)) |> top(10)`;
+        assert.deepEqual(run(selected),[{id:'c',fan:'F4'}]);
+        assert.throws(()=>check(`data ctx=context! {now:Context::Now};
+            data rows=query_remote! {let a=from(ic::CURRENT_ALARM);
+            let g=a |> filter(a.alarm_occur_utc_raw < to_datetime_utc(ctx.now)) |> group_by({});
+            g |> project({n:count()})};answer tree! {Answer [Table(data=rows)]};`,checker,options),/to_epoch_millis/);
         const inner = `
             let kpi=from(ic::SERVER_KPI).as!(k);
             let samples=kpi |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(s)
@@ -101,6 +125,8 @@ try {
         const ranked = devices+'dev'+rank+' |> top(2) |> project({label:dev.name,value:dev.cpu})';
         const expected = [{label:null,value:80},{label:'current',value:50}];
         assert.deepEqual(run(ranked), expected);
+        assert.deepEqual(run(ranked.replace('label:dev.name','label:$.name')),expected);
+        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /declared group key, got missing/);
         assert.deepEqual(run(ranked.replace('avg(g.', 'avg(k.')), expected);
         assert.deepEqual(run(ranked.replace('group_by(k)','group_by({owner:k})').replaceAll('g.device','g.owner.device')), expected);
         assert.deepEqual(run(devices+'let all=dev |> group_by({});all |> project({n:count(),v:avg(dev.cpu)})'), [{n:4,v:50}]);
@@ -114,7 +140,7 @@ try {
         assert.match(JSON.stringify(result.answer), /共 4 条，展示 2 条/);
         assert.throws(()=>run(ranked.replace('d.device_name','g.device_name')), /does not determine device_name/);
         assert.throws(()=>run(ranked.replace('value:dev.cpu','value:count()')), /select or rename/);
-        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:dev.missing')), /Unknown ranked column/);
+        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:dev.missing')), /unknown column/);
         assert.throws(()=>run(ranked+' |> filter(True)'), /Unsupported remote/);
         assert.throws(()=>run(ranked.replace('group_by(k)','group_by({owner:k})').replace('id:g.', 'id:g.owner.')), /unambiguous source/);
         const subnet = `let o=from(ic::PON_DEVICE);

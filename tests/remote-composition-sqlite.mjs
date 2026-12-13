@@ -164,7 +164,7 @@ data alarm_names = query_remote! {
         const byKind = mixed.slice(0,mixed.indexOf('let a=from'))+'c |> order_by(desc(c.n)) |> top(10)';
         assert.deepEqual(run(byKind).values.r.map(r=>[r.id,r.kind.tag,r.n]),
             [['tenant','Server',502],['tenant','NetworkDevice',2]]);
-        assert.throws(()=>run(byKind.replace('g.owner.tenant_name','g.owner.not_a_member')),/does not determine/);
+        assert.throws(()=>run(byKind.replace('g.owner.tenant_name','g.owner.not_a_member')),/Unknown model member/);
         assert.throws(() => run(byTenant.replace('(z.n |> unwrap_or(0))','z.n')), /nonnullable operands/);
         assert.throws(() => run(byTenant.replace('* 2','+ z.tid')), /same business type/);
         const matching = tenants + `
