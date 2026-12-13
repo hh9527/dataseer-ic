@@ -90,6 +90,20 @@ try {
             ('olt-onu','pon','pon','onu',2),('non-device','other','spl','other',2),
             ('loop','loop','n1','n1',2),('missing-status','none','unknown',NULL,NULL);
             INSERT INTO EntNetworkElementView(id) VALUES ('unknown');`);
+        // A and Z may satisfy separate conditions. Both must hold for the same device.
+        db.exec(`CREATE TABLE V_TENANT(REL_TENANT_ID TEXT, TENANT_NAME TEXT);
+          INSERT INTO V_TENANT VALUES ('t','target');
+          UPDATE EntNetworkElementView SET tenantId='t' WHERE id='n1';
+          UPDATE EntNetworkElementView SET neOsVersion='V' WHERE id='n2';`);
+        const nested=`data rows=query_remote! {
+          let l=from(ic::PHYSICAL_LINK); let d=from(ic::NETWORK_DEVICE); let t=from(ic::TENANT);
+          let hits=l |> filter(exists(ic::PHYSICAL_LINK_ATTACHED_DEVICE,l,d,
+            deny_none(d.ne_os_version=="V") && exists(ic::NETWORK_DEVICE_BELONGS_TO_TENANT,d,t,deny_none(t.tenant_name=="target"))));
+          let g=hits |> group_by({}); g |> project({n:count()})
+        };answer tree! {Answer [Table(data=rows,spec={columns:[$.n]})]};`;
+        assert.deepEqual(run(nested),[{n:0}]);
+        db.exec("UPDATE EntNetworkElementView SET tenantId='t' WHERE id='n2'");
+        assert.deepEqual(run(nested),[{n:3}]);
         const graph={datasets:{physical_link:{}},relations:{},types:{},tools:{},items:[],
             abstractDatasetUnions:integration.checker.abstractDatasetUnions};
         const route=routePoints(graph,{from:'datasets/physical_link',to:'ic::DeviceBase::ALL'}).paths[0];
