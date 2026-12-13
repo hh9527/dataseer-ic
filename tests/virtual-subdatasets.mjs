@@ -108,9 +108,9 @@ try {
     assert.deepEqual(query('let o = from(ic::PON_OLT); ' +
         'o |> group_by({}) |> project({label:"OLT",n:count()})', ['OLT']),
         [{label:'OLT',n:1}]);
-    assert.throws(() => query('let o = from(ic::PON_OLT); ' +
+    assert.deepEqual(query('let o = from(ic::PON_OLT); ' +
         'o |> group_by({}) |> project({share:ratio(count(), count())})'),
-        /ratio does not accept aggregate expressions/);
+        [{share:1}]);
 
     db.exec(`
         CREATE TABLE T_CURRENT_ALARM (CSN INTEGER, MEDN TEXT, TENANTID TEXT, MECATEGORY TEXT);
@@ -180,15 +180,9 @@ try {
         'let ids = a |> project({id:a.id}); ids |> count_distinct(ids.id)'), [{count:2}]);
 
     const projectedDevices = 'let a = from(ic::PON_DEVICE); let p = a |> project({id:a.id}); ';
-    const unsupported = projectedDevices + 'p |> project({again:p.id})';
-    assert.throws(() => query(unsupported), error => {
-        assert.equal(error.diagnostics.length, 1);
-        const [diagnostic] = error.diagnostics;
-        assert.equal(diagnostic.code, 'remote-unsupported-operator');
-        const source = 'data rows = query_remote! { ' + unsupported + ' };';
-        assert.equal(source.slice(diagnostic.at, diagnostic.end), 'project({again:p.id})');
-        return true;
-    });
+    const renamed = projectedDevices + 'let q=p |> project({again:p.id}); ';
+    assert.deepEqual(query(renamed+'q |> order_by(asc(q.again)) |> top(2)'),[{again:'olt'},{again:'onu'}]);
+    assert.throws(() => query(renamed+'q'), /bound <= 500/);
     assert.throws(() => query(projectedDevices + 'p'), /bound <= 500/);
     assert.throws(() => query(projectedDevices + 'p |> order_by(asc(p.id)) |> top(501)'), /1\.\.500/);
 

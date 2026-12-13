@@ -146,6 +146,16 @@ data alarm_names = query_remote! {
             o |> order_by(asc(o.tenant)) |> top(10)`;
         assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);
         assert.deepEqual(run(byTenant.replace('top(10)','nth(2)')).values.r,[{tenant:'other',n:0}]);
+        const nullableMetrics=byTenant.replace('(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))',
+            'ratio(z.n,z.n),growth:growth_rate(z.n,z.n),delta:difference(z.n,z.n)');
+        assert.deepEqual(run(nullableMetrics).values.r.map(({n,growth,delta})=>[n,growth,delta]),
+            [[null,null,null],[null,null,null],[1,0,0]]);
+        const denominator='data totals=query_remote! {let t=from(ic::TENANT);t |> group_by({}) |> project({n:count()}) |> into_opt()};data total=map_opt(totals,$.n);';
+        const shares=run(`let t=from(ic::TENANT);let g=t |> group_by({key:t.tenant_id});
+            let p=g |> project({key:g.key,share:ratio(count(),total)});
+            p |> filter(deny_none(p.share > Ratio(0.25))) |> order_by(desc(p.share)) |> top(3)`,undefined,denominator);
+        assert.equal(shares.values.r.length,3);
+        assert.match(shares.answer,/33.33%/);
         const byIdentity = byTenant.replace('group_by({id:t.tenant_id})','group_by(t)')
             .replace('id:g.id','id:t.tenant_id');
         assert.deepEqual(run(byIdentity).values.r,run(byTenant).values.r);

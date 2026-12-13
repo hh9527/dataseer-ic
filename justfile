@@ -320,6 +320,7 @@ install-profile deploy_port role="candidate":
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
 test-composition:
+    node tests/remote-metrics.mjs vendors/lab-ontology/dist/ic-model.wasm
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/typed-expression-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
