@@ -18,11 +18,11 @@ data devices = query_remote! {
     let sa = from(ic::SITE);
     let sb = from(ic::SITE);
     let servers = server
-        |> exists(ic::SERVER_LOCATED_AT_SITE, server, sa, (sa.site_name == "江州总部") |> unwrap_or(False))
-        |> exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, sd, (sd.capacity < ic::DiskCapacity(1000000)) |> unwrap_or(False));
+        |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, sa, (sa.site_name == "江州总部") |> unwrap_or(False)))
+        |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, sd, (sd.capacity < ic::DiskCapacity(1000000)) |> unwrap_or(False)));
     let arrays = storage
-        |> exists(ic::STORAGE_DEVICE_SITE, storage, sb, (sb.site_name == "江州总部") |> unwrap_or(False))
-        |> exists(ic::STORAGE_DEVICE_HAS_STORAGE_DISK, storage, hd, (hd.total_capacity_mb < ic::DiskCapacity(1000000)) |> unwrap_or(False));
+        |> filter(exists(ic::STORAGE_DEVICE_SITE, storage, sb, (sb.site_name == "江州总部") |> unwrap_or(False)))
+        |> filter(exists(ic::STORAGE_DEVICE_HAS_STORAGE_DISK, storage, hd, (hd.total_capacity_mb < ic::DiskCapacity(1000000)) |> unwrap_or(False)));
     let all = union_all!(ic::DeviceBase, [servers,arrays]);
     let list = all |> project({id:all.device_id, ip:deny_none(all.ip)});
     list |> order_by(asc(list.id)) |> truncate(110)
@@ -32,9 +32,9 @@ data total = query_remote! {
     let disk = from(ic::SERVER_DISK);
     let server = from(ic::SERVER_DEVICE);
     let matching = server
-        |> exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False))
-        |> exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk,
-            ((disk.capacity >= ic::DiskCapacity(0)) && (disk.capacity < ic::DiskCapacity(1000000))) |> unwrap_or(False));
+        |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False)))
+        |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk,
+            ((disk.capacity >= ic::DiskCapacity(0)) && (disk.capacity < ic::DiskCapacity(1000000))) |> unwrap_or(False)));
     let ips = matching |> project({ip:deny_none(server.ip_address)});
     ips |> group_by({}) |> project({n:count()}) |> into_opt()
 };
@@ -45,14 +45,14 @@ data all_small = query_remote! {
     let disk = from(ic::SERVER_DISK);
     let server = from(ic::SERVER_DEVICE);
     let matching = server
-        |> exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False))
-        |> exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk, (disk.capacity >= ic::DiskCapacity(0)) |> unwrap_or(False))
-        |> not_exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk, (disk.capacity >= ic::DiskCapacity(1000000)) |> unwrap_or(False));
+        |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False)))
+        |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk, (disk.capacity >= ic::DiskCapacity(0)) |> unwrap_or(False)))
+        |> filter(!exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk, (disk.capacity >= ic::DiskCapacity(1000000)) |> unwrap_or(False)));
     let ips = matching |> project({ip:deny_none(server.ip_address)});
     ips |> group_by({}) |> project({n:count()}) |> into_opt()
 };
 data all_small_count = map_opt(all_small, $.n) |> unwrap_or(0);
-answer tree! { Answer [Table(data=devices), if doubled > 0 && all_small_count >= 0 [p [Lit(value="R001")]] else [p [Lit(value="empty")]]] };
+answer tree! { Answer [Table(data=devices), if doubled > 0 && all_small_count >= 0 [p ["R001"]] else [p ["empty"]]] };
 `;
     const program = check(source, integration.checker, {...integration.options});
     const result = resolve(program, {}, {

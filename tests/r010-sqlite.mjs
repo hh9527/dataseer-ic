@@ -18,11 +18,11 @@ data rate_end = to_datetime_utc(ctx.now);
 data series = query_remote! {
     let alarms = from(ic::CURRENT_ALARM);
     let candidate = from(ic::PON_OLT);
-    let eligible = candidate |> exists(ic::ALARM_MAIN_PON_DEVICE, alarms, candidate,
+    let eligible = candidate |> filter(exists(ic::ALARM_MAIN_PON_DEVICE, alarms, candidate,
         ((alarms.alarm_severity == ic::AlarmSeverity::Critical) |> unwrap_or(False)) &&
         ((alarms.alarm_cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False)),
         2
-    );
+    ));
     let qualified = eligible |> project({olt:candidate.pon_id});
 
     let samples = from(ic::PON_DEVICE_KPI);

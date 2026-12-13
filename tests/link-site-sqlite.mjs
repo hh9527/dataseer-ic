@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
 import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+
+import {routePoints} from '../vendors/dari/packages/dari-model/src/point-navigation.ts';
+import {readPoints} from '../vendors/dari/packages/dari-model/src/point-knowledge.ts';
+import {renderInfo} from '../vendors/dari/packages/dari-model/src/info-receipt.ts';
 
 const [model] = process.argv.slice(2);
 assert.ok(model, 'Usage: node tests/link-site-sqlite.mjs MODEL_WASM');
@@ -26,6 +30,11 @@ try {
         INSERT INTO FCSwitchDevice VALUES ('fc','c',NULL);
         CREATE TABLE HuaweiStorageDevice(id TEXT, projectId TEXT, parentResId TEXT);
         INSERT INTO HuaweiStorageDevice VALUES ('disk',NULL,'c');
+        ALTER TABLE EntPonElement ADD COLUMN classification TEXT;
+        UPDATE EntPonElement SET classification='ne.category.olt';
+        INSERT INTO EntPonElement(id,classification) VALUES ('onu','ne.category.pon.onu'),('spl','ne.category.pon.spl');
+        CREATE TABLE EntCollaborationElement(id TEXT);
+        INSERT INTO EntCollaborationElement VALUES ('other');
         CREATE TABLE EnterprisePhysicalLink(id TEXT PRIMARY KEY, name TEXT, aNeResId TEXT, zNeResId TEXT, linkStatus INTEGER);
         INSERT INTO EnterprisePhysicalLink VALUES
           ('same','shared','n1','n2',2),
@@ -66,6 +75,59 @@ try {
                 assert.throws(()=>compile(query.replace('count_distinct(l.physical_link_id)',unsafe)), /展开|multiply|multiplying/);
             }
         }
+        // Alignment reads the published device attributes. Complete only the
+        // isolated fixture tables using the versioned physical column names.
+        const contract=JSON.parse(readFileSync(new URL('../vendors/lab-ontology/icloud_model/data/generation-contract.json',import.meta.url)));
+        for(const {table,fields} of contract.model.datasets){
+            const names=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c=>c.name));
+            if(!names.size)continue;
+            for(const {column} of fields)if(column&&!names.has(column)){
+                db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" TEXT`);
+                names.add(column);
+            }
+        }
+        db.exec(`INSERT INTO EnterprisePhysicalLink(id,name,aNeResId,zNeResId,linkStatus) VALUES
+            ('olt-onu','pon','pon','onu',2),('non-device','other','spl','other',2),
+            ('loop','loop','n1','n1',2),('missing-status','none','unknown',NULL,NULL);
+            INSERT INTO EntNetworkElementView(id) VALUES ('unknown');`);
+        const graph={datasets:{physical_link:{}},relations:{},types:{},tools:{},items:[],
+            abstractDatasetUnions:integration.checker.abstractDatasetUnions};
+        const route=routePoints(graph,{from:'datasets/physical_link',to:'ic::DeviceBase::ALL'}).paths[0];
+        assert.equal(route.edges.length,1);
+        assert.equal(route.edges[0].relation,'ic::DEVICE_ATTACHED_LINK');
+        assert.deepEqual(route.edges[0].cardinality,{from:'Many0',to:'Many0'});
+        const info=renderInfo({}, {data:readPoints(graph,{ids:['ic::DEVICE_ATTACHED_LINK']})})[0].text;
+        assert.match(info,/任一端/);
+        assert.doesNotMatch(info,/connect\(/);
+        const match='exists(ic::DEVICE_ATTACHED_LINK,d,l,deny_none(l.physical_link_status == ic::PhysicalLinkStatus::Fault))';
+        const count=(step,root='d')=>run(`data rows=query_remote! {
+            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let l=from(ic::PHYSICAL_LINK);
+            let selected=${root} |> ${step};
+            let g=selected |> group_by({});
+            g |> project({n:count()})
+        };answer tree! {Answer [Table(data=rows)]};`)[0].n;
+        // Both ends, a self-loop, repeated hits, both PON subsets and an absent member.
+        assert.throws(()=>count(match),/filter\(exists/);
+        assert.throws(()=>count("not_"+match),/filter\(!exists/);
+        assert.throws(()=>count("filter(not_"+match+")"),/!exists/);
+        // No association is false, even when the peer predicate would allow a null value.
+        assert.equal(count('filter(d.resource_kind == ic::ResourceKind::Collaboration || '+match+')'),8);
+        assert.equal(count('filter(!('+match+'))'),2);
+        assert.equal(count('filter(deny_none(d.resource_kind == ic::ResourceKind::Collaboration || d.ip == "x" || '+match+'))'),8);
+        assert.equal(count('filter(deny_none(d.ip == "missing" || '+match+'))'),7);
+        assert.equal(count('filter(allow_none(d.ip == "missing" || '+match+'))'),9);
+        assert.throws(()=>count('filter(d.ip == "missing" || '+match+')'),/Option\(Bool\)/);
+        assert.equal(count('filter(d.name == "unmatched" || ('+match+' && !'+match+'))'),0);
+
+        assert.equal(count('filter('+match+')'),7);
+        assert.equal(count('filter('+match.replace('deny_none','allow_none')+')'),8);
+        assert.equal(count('filter(!'+match+')'),2);
+        const offline=match.replace('Fault','Offline');
+        assert.equal(count('filter('+match+' && '+offline+')'),2);
+        assert.equal(count('filter('+match+' || '+offline+')'),7);
+        assert.equal(count('filter('+match+' || !'+match+')'),9);
+        assert.equal(count('filter(exists(ic::DEVICE_ATTACHED_LINK,d,l,d.resource_kind == ic::ResourceKind::Server))','l'),3);
     } finally {
         await integration.close();
     }

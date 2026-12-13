@@ -90,10 +90,10 @@ try {
         'let p = d |> project({id:d.device_id, cls:d.resource_class}); p |> order_by(asc(p.id)) |> top(5)'),
         [{id:'device-a', cls:'CollaborationTerminal'}, {id:'device-b', cls:null}]);
     assert.deepEqual(query('let o = from(ic::PON_OLT); let k = from(ic::PON_DEVICE_KPI); ' +
-        'o |> exists(ic::PON_DEVICE_HAS_KPI, o, k, True)' + count), [{n:1}]);
+        'o |> filter(exists(ic::PON_DEVICE_HAS_KPI, o, k, True))' + count), [{n:1}]);
 
     const kpi = 'let k = from(ic::PON_DEVICE_KPI); let o = from(ic::PON_OLT); ';
-    assert.deepEqual(query(kpi + 'k |> not_exists(ic::PON_DEVICE_HAS_KPI, o, k, True)' + count), [{n:2}]);
+    assert.deepEqual(query(kpi + 'k |> filter(!exists(ic::PON_DEVICE_HAS_KPI, o, k, True))' + count), [{n:2}]);
     const counts = ' |> group_by({}) |> project({total:count(),matched:count(o.pon_id)})';
     assert.deepEqual(query(kpi + 'k |> connect(allow_none(ic::PON_DEVICE_HAS_KPI), o, k)' + counts),
         [{total:3,matched:1}]);
@@ -129,9 +129,9 @@ try {
     ]) {
         const declarations = 'let l = from(ic::PHYSICAL_LINK); let p = from(ic::' + dataset + '); ';
         const suffix = ' |> project({id:l.physical_link_id}) |> order_by(asc(l.physical_link_id)) |> top(10)';
-        const a = query(declarations + 'l |> exists(ic::' + prefix.toUpperCase() + '_AT_LINK_A_END, p, l, True)' + suffix);
-        const z = query(declarations + 'l |> exists(ic::' + prefix.toUpperCase() + '_AT_LINK_Z_END, p, l, True)' + suffix);
-        const both = query(declarations + 'l |> exists(ic::' + prefix.toUpperCase() + '_ATTACHED_LINK, l, p, True)' + suffix);
+        const a = query(declarations + 'l |> filter(exists(ic::' + prefix.toUpperCase() + '_AT_LINK_A_END, p, l, True))' + suffix);
+        const z = query(declarations + 'l |> filter(exists(ic::' + prefix.toUpperCase() + '_AT_LINK_Z_END, p, l, True))' + suffix);
+        const both = query(declarations + 'l |> filter(exists(ic::' + prefix.toUpperCase() + '_ATTACHED_LINK, l, p, True))' + suffix);
         assert.deepEqual(a.map(row => row.id), ['a', 'both']);
         assert.deepEqual(z.map(row => row.id), ['both', 'z']);
         assert.deepEqual(both.map(row => row.id), [...new Set([...a, ...z].map(row => row.id))].sort());
@@ -203,7 +203,7 @@ try {
     assert.deepEqual(query(group + 'p |> filter((p.n * 2 + 1) == 3.0) |> count_distinct(p.role)'), [{count:2}]);
     assert.deepEqual(query(group + 'p |> filter(p.n < 1.5) |> count_distinct(p.role)'), [{count:2}]);
     assert.throws(() => query(group + 'p |> filter(p.role + 1 > 0) |> count_distinct(p.role)'),
-        /projected arithmetic requires Int or Float operands/);
+        /ic::PonClass does not support \+ in arithmetic\s+表达式：p.role/);
 
     assert.deepEqual(query(group + 'p |> filter(p.n >= 2) |> filter(p.n < 5) |> order_by(desc(p.n)) |> top(3)'), []);
     assert.throws(() => query(group + 'p |> filter(p.n >= 1) |> top(1)'), /requires order_by/);

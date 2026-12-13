@@ -17,7 +17,7 @@ data network = query_remote! {
     let seen = slot
         |> filter((slot.function_type == ic::NetworkSlotFunctionType::Fan) |> unwrap_or(False))
         |> connect(deny_none(ic::NETWORK_DEVICE_HAS_NETWORK_SLOT), network, slot)
-        |> exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE, network, nsite, (nsite.site_name == "江州总部") |> unwrap_or(False))
+        |> filter(exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE, network, nsite, (nsite.site_name == "江州总部") |> unwrap_or(False)))
         |> project({id:slot.slot_id, name:slot.slot_name, status:slot.unified_health_status});
     seen |> order_by(asc(seen.id)) |> truncate(110)
 };
@@ -27,7 +27,7 @@ data server = query_remote! {
     let sfan = from(ic::SERVER_FAN);
     let seen = sfan
         |> connect(deny_none(ic::FAN_PARENT_SERVER), sfan, server)
-        |> exists(ic::SERVER_LOCATED_AT_SITE, server, psite, (psite.site_name == "江州总部") |> unwrap_or(False))
+        |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, psite, (psite.site_name == "江州总部") |> unwrap_or(False)))
         |> project({id:sfan.server_fan_id, name:sfan.server_fan_name, status:sfan.unified_health_status});
     seen |> order_by(asc(seen.id)) |> truncate(110)
 };
@@ -37,7 +37,7 @@ data storage = query_remote! {
     let tfan = from(ic::STORAGE_FAN);
     let seen = tfan
         |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN), storage, tfan)
-        |> exists(ic::STORAGE_DEVICE_SITE, storage, ssite, (ssite.site_name == "江州总部") |> unwrap_or(False))
+        |> filter(exists(ic::STORAGE_DEVICE_SITE, storage, ssite, (ssite.site_name == "江州总部") |> unwrap_or(False)))
         |> project({id:tfan.id, name:tfan.name, status:tfan.unified_health_status});
     seen |> order_by(asc(seen.id)) |> truncate(110)
 };

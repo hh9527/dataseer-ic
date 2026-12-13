@@ -96,7 +96,7 @@ try {
         let j=a |> filter(deny_none(a.alarm_severity == ic::AlarmSeverity::Major &&
             a.alarm_occur_utc_raw >= ctx.now - 604800000 && a.alarm_occur_utc_raw < ctx.now))
             |> connect(deny_none(ic::ALARM_MAIN_SERVER_DEVICE),a,s)
-            |> exists(ic::SERVER_LOCATED_AT_SITE,s,t,(t.site_name == "江州总部") |> unwrap_or(False));
+            |> filter(exists(ic::SERVER_LOCATED_AT_SITE,s,t,(t.site_name == "江州总部") |> unwrap_or(False)));
         let g=j |> group_by(s);
         let o=g |> project({id:s.id,name:s.name,first:min(a.alarm_occur_utc_raw),last:max(a.alarm_occur_utc_raw)});
         o |> order_by(asc(o.id)) |> top(110)`,`
@@ -108,6 +108,21 @@ try {
           AND a.SEVERITY=2 AND a.OCCURUTC>=? AND a.OCCURUTC<?
         GROUP BY d.id
         ORDER BY d.id`,[now-604800000,now]);
+    verify('D3-007',`
+        let k=from(ic::NETWORK_DEVICE_KPI);
+        let d=from(ic::NETWORK_DEVICE);
+        let rows=k |> filter(k.device_kpi_ts_raw >= to_datetime_utc(ctx.now-604800000) && k.device_kpi_ts_raw < to_datetime_utc(ctx.now))
+            |> connect(allow_none(ic::NETWORK_DEVICE_KPI_BELONGS_TO_NETWORK_DEVICE),k,d);
+        let g=rows |> group_by(k);
+        let dev=g |> project({id:g.device_kpi_res_id,name:d.device_name,cpu:avg(g.device_cpu_sample)});
+        dev |> filter(deny_none(dev.cpu > avg(dev.cpu)))
+            |> order_by(desc(dev.cpu),asc(dev.id)) |> truncate(100)
+            |> project({label:dev.name,value:dev.cpu})`,`
+        WITH means AS (SELECT resId,avg(cpuUsage) cpu FROM NetworkDeviceKPI
+            WHERE ts>=? AND ts<? GROUP BY resId)
+        SELECT d.name label,m.cpu value FROM means m LEFT JOIN EntNetworkElementView d ON d.id=m.resId
+        WHERE m.cpu>(SELECT avg(cpu) FROM means) ORDER BY m.cpu DESC,m.resId LIMIT 100`,
+        [new Date(now-604800000).toISOString(),anchor]);
     verify('D1-024',`
         let k=from(ic::NETWORK_DEVICE_KPI);
         let d=from(ic::NETWORK_DEVICE);

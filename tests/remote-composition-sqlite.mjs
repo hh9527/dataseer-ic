@@ -168,14 +168,14 @@ data alarm_names = query_remote! {
         assert.throws(() => run(byTenant.replace('(z.n |> unwrap_or(0))','z.n')), /nonnullable operands/);
         assert.throws(() => run(byTenant.replace('* 2','+ z.tid')), /same business type/);
         const matching = tenants + `
-            let a=t |> exists(ic::DEVICE_BELONGS_TO_TENANT,d,t,d.resource_kind == ic::ResourceKind::Server);
+            let a=t |> filter(exists(ic::DEVICE_BELONGS_TO_TENANT,d,t,d.resource_kind == ic::ResourceKind::Server));
             let o=a |> project({id:t.tenant_id});
             o |> order_by(asc(o.id)) |> top(10)`;
         assert.deepEqual(run(matching).values.r.map(row => row.id), ['tenant']);
         const singleHit = matching.replace('d.resource_kind == ic::ResourceKind::Server','d.name == "同名交换机"');
         assert.deepEqual(run(singleHit).values.r.map(row => row.id), ['tenant']);
-        assert.deepEqual(run(singleHit.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
-        assert.deepEqual(run(matching.replace('exists(', 'not_exists(')).values.r.map(row => row.id), ['empty','other']);
+        assert.deepEqual(run(singleHit.replace('exists(', '!exists(')).values.r.map(row => row.id), ['empty','other']);
+        assert.deepEqual(run(matching.replace('exists(', '!exists(')).values.r.map(row => row.id), ['empty','other']);
         const classes = devices + `
             let g=d |> group_by({kind:d.resource_kind});
             let o=g |> project({kind:g.kind,n:count()});

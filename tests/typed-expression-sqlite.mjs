@@ -17,6 +17,18 @@ try {
         CREATE TABLE SYS_StorageDisk(id TEXT, diskId TEXT, unifiedHealthStatus TEXT, vendor TEXT, tenantId TEXT, name TEXT, description TEXT, virtualDisk TEXT, parentResId TEXT, devRole TEXT, bomId TEXT, barCode TEXT, role TEXT, totalCapacity TEXT, remainLife TEXT, wearRate TEXT, speed TEXT, sn TEXT, firmware TEXT, slotNumber TEXT, projectId TEXT, logicalType TEXT, diskType TEXT);
         INSERT INTO SYS_StorageDisk(id,totalCapacity) VALUES ('a','00042'),('b','-1'),('c','9223372036854775808'),
             ('d','123' || char(0) || 'bad'),('e','１２'),('f',NULL),('g','0'),('h','45MB');
+        CREATE TABLE NetworkDeviceKPI(resId TEXT, deviceName TEXT, ts TEXT, cpuUsage REAL);
+        INSERT INTO NetworkDeviceKPI VALUES ('a','old','1',10),('a','new','2',90),
+            ('b','B','1',80),('c','C','1',20),('d','D','1',NULL);
+        CREATE TABLE EntNetworkElementView(id TEXT,name TEXT);
+        INSERT INTO EntNetworkElementView VALUES ('a','current'),('c','C'),('d','D');
+        CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,memUsage REAL);
+        INSERT INTO ServerDeviceKPI VALUES ('a','t','1',81),('a','t','2',85),('b','t','1',99),
+            ('b','t','2',NULL),('c','t','1',80),('d','t','1',90);
+        CREATE TABLE PhysicalServerView(id TEXT,name TEXT,oriResId TEXT);
+        INSERT INTO PhysicalServerView VALUES ('a','A','oa'),('b','B','ob'),('c','C','oc'),('d','D','od');
+        CREATE TABLE PhysicalServerFan(id TEXT,parentResId TEXT,name TEXT,unifiedHealthStatus INTEGER);
+        INSERT INTO PhysicalServerFan VALUES ('1','oa','F1',1),('2','oa','F2',1),('3','ob','F3',1),('4','oc','F4',1);
         CREATE TABLE V_SITE(CREATE_TIME INTEGER);
         INSERT INTO V_SITE VALUES (900),(1200),(NULL);
         CREATE TABLE EntPonElement(id TEXT, name TEXT, classification TEXT, ipAddress TEXT, manufactureDate TEXT, alias TEXT, projectId TEXT, unifiedStatus INTEGER, manufacturer TEXT, parentOltResId TEXT, tenantId TEXT, productName TEXT, refParentSubnet TEXT);
@@ -37,13 +49,81 @@ try {
             const checked = check(source, checker, options);
             return resolve(checked, {}, {contextContractId: options.contextContractId, model: executor}).values.r;
         };
+        const inner = `
+            let kpi=from(ic::SERVER_KPI).as!(k);
+            let samples=kpi |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(s)
+                |> project({peer:s.id,ts:k.server_kpi_ts_raw,mem:k.server_memory_sample});
+            let latest=samples |> top_per({device:samples.peer},desc(samples.ts),1);
+            let hits=latest |> filter(deny_none(latest.mem > ic::MemoryUtilization(80.0)));
+            let f=from(ic::SERVER_FAN);
+            let details=f |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(d)
+                |> project({device:d.id,dev_name:d.name,fan_name:f.server_fan_name});
+            let matches=details |> inner_join(hits,details.device == hits.peer);
+            let out=matches |> project({dev_name:matches.dev_name,fan_name:matches.fan_name,mem:matches.mem});
+            out |> order_by(asc(out.fan_name)) |> truncate(100)`;
+        const fans = `let kpi=from(ic::SERVER_KPI).as!(k);
+            let srv=kpi |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(d);
+            let latest=srv |> top_per({device:d.id},desc(k.server_kpi_ts_raw),1);
+            let hit=latest |> filter(deny_none(k.server_memory_sample > ic::MemoryUtilization(80.0)));
+            let fans=hit |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(fan);
+            let rows=fans |> project({dev_name:d.name,fan_name:fan.server_fan_name,mem:k.server_memory_sample});
+            rows |> order_by(asc(rows.dev_name),asc(rows.fan_name)) |> truncate(100)`;
+        const hot = ['F1','F2'].map(fan_name=>({dev_name:'A',fan_name,mem:85}));
+        assert.deepEqual(run(fans),hot);
+        assert.deepEqual(run(inner),hot);
+        assert.equal(run(inner.replace('inner_join','left_join')).length,4);
+        assert.throws(()=>run(inner.replace('inner_join(hits,details.device == hits.peer)','inner_join(samples,details.device == samples.peer)')), /inner_join requires a proven unique/);
+        assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /inner_join requires distinct/);
+        assert.throws(()=>check(`data ctx=context! {now:Context::Now};
+            data rows=query_remote! {let k=from(ic::SERVER_KPI);
+            let g=k |> filter(k.server_kpi_ts_raw < ctx.now) |> group_by({});
+            g |> project({n:count()})}; answer tree! {Answer [Table(data=rows)]};`,checker,options),/to_datetime_utc/);
+        assert.deepEqual(run(fans.replace('deny_none(ic::FAN','allow_none(ic::FAN')),
+            [...hot,{dev_name:'D',fan_name:null,mem:90}]);
+        assert.deepEqual(run(fans.replace('srv |> top_per','srv |> filter(is_some(k.server_memory_sample)) |> top_per')),
+            [...hot,{dev_name:'B',fan_name:'F3',mem:99}]);
+        assert.throws(()=>run(fans.replace('ic::MemoryUtilization(80.0)','80.0')), /ic::MemoryUtilization and Float/);
+        assert.throws(()=>run(fans.replace('ic::MemoryUtilization','MemoryUtilization')), /ic::MemoryUtilization/);
+        assert.deepEqual(run(`let f=from(ic::SERVER_FAN);
+            let t=f |> truncate_per({s:f.unified_health_status},asc(f.server_fan_name),1);
+            let p=t |> project({name:f.server_fan_name});
+            p |> order_by(asc(p.name)) |> top(20)`),
+            [{name:'F1',partition_total_count:4,partition_fetched_count:1}]);
+        assert.throws(()=>check('data x=a |> semi_join(b,a.id == b.id);',checker,options), /same query_remote! block/);
+        const devices = `
+            let k=from(ic::NETWORK_DEVICE_KPI);
+            let d=from(ic::NETWORK_DEVICE);
+            let rows=k |> connect(allow_none(ic::NETWORK_DEVICE_KPI_BELONGS_TO_NETWORK_DEVICE),k,d);
+            let g=rows |> group_by(k);
+            let dev=g |> project({id:g.device_kpi_res_id,name:d.device_name,cpu:avg(g.device_cpu_sample)});
+        `;
+        const rank = ' |> order_by(desc(dev.cpu),asc(dev.id))';
+        const ranked = devices+'dev'+rank+' |> top(2) |> project({label:dev.name,value:dev.cpu})';
+        const expected = [{label:null,value:80},{label:'current',value:50}];
+        assert.deepEqual(run(ranked), expected);
+        assert.deepEqual(run(ranked.replace('avg(g.', 'avg(k.')), expected);
+        assert.deepEqual(run(ranked.replace('group_by(k)','group_by({owner:k})').replaceAll('g.device','g.owner.device')), expected);
+        assert.deepEqual(run(devices+'let all=dev |> group_by({});all |> project({n:count(),v:avg(dev.cpu)})'), [{n:4,v:50}]);
+        const above = devices+'dev |> filter(deny_none(dev.cpu > avg(dev.cpu)))'+rank+' |> top(4)';
+        assert.deepEqual(run(above).map(row=>row.id), ['b']);
+        assert.deepEqual(run(above.replace('deny_none','allow_none')).map(row=>row.id), ['b','d']);
+        const page = check('data r=query_remote! {'+ranked.replace('top(2)','truncate(2)')+
+            '};answer tree! {Answer [Table(data=r)]};', checker, options);
+        const result = resolve(page, {}, {contextContractId:options.contextContractId,model:executor});
+        assert.deepEqual(result.values.r,expected);
+        assert.match(JSON.stringify(result.answer), /共 4 条，展示 2 条/);
+        assert.throws(()=>run(ranked.replace('d.device_name','g.device_name')), /does not determine device_name/);
+        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:count()')), /select or rename/);
+        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:dev.missing')), /Unknown ranked column/);
+        assert.throws(()=>run(ranked+' |> filter(True)'), /Unsupported remote/);
+        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({owner:k})').replace('id:g.', 'id:g.owner.')), /unambiguous source/);
         const subnet = `let o=from(ic::PON_DEVICE);
 let k=from(ic::PON_DEVICE_KPI);
-k |> exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0.0/8") |> unwrap_or(False))
+k |> filter(exists(ic::PON_DEVICE_HAS_KPI, o, k, in_subnet(o.ip_address, "10.0.0.0/8") |> unwrap_or(False)))
 |> group_by({}) |> project({n:count()})`;
-        assert.throws(() => run(subnet), /L4:53: in_subnet requires an IPv4 dimension.*ip_address \(String\).*ip_address_ipv4\s+表达式：o.ip_address/);
+        assert.throws(() => run(subnet), /L4:60: in_subnet requires an IPv4 dimension.*ip_address \(String\).*ip_address_ipv4\s+表达式：o.ip_address/);
         assert.throws(() => run(subnet.replace('o.ip_address', 'o.pon_name')),
-            /L4:53: in_subnet requires an IPv4 dimension.*pon_name \(String\)\s+表达式：o.pon_name/);
+            /L4:60: in_subnet requires an IPv4 dimension.*pon_name \(String\)\s+表达式：o.pon_name/);
         assert.deepEqual(run(subnet.replace('o.ip_address', 'o.ip_address_ipv4')), [{n:1}]);
         const disks = 'let d=from(ic::STORAGE_DISK);';
         const capacity = disks + 'let rows=d |> project({id:d.storage_disk_id, capacity:d.total_capacity_mb}); rows |> order_by(asc(rows.id)) |> top(8)';
@@ -67,7 +147,7 @@ let matched=joined |> filter(is_some(joined.ranked_device));
 matched |> truncate_per({device:matched.device},asc(matched.device),4)
   |> order_by(asc(matched.device)) |> top(20)`;
         const unfiltered = partition.replace('joined |> filter(is_some(joined.ranked_device))','joined');
-        for (const query of [partition,unfiltered.replace('left_join','semi_join')]) {
+        for (const query of [partition,unfiltered.replace('left_join','semi_join'),unfiltered.replace('left_join','inner_join')]) {
             assert.equal(run(query).length, 3);
             assert.throws(() => run(query.replace('top(20)','top(19)')), /truncate_per requires a final limit.*20/);
         }
