@@ -86,6 +86,18 @@ try {
             {kind:{tag:'Storage'},id:'s',name:'存储',u:65},
             {kind:{tag:'FcSwitch'},id:'f',name:'交换机',u:60}
         ]);
+        db.exec(`ALTER TABLE ServerDeviceKPI ADD COLUMN memUsage REAL;
+            UPDATE ServerDeviceKPI SET memUsage=95;
+            INSERT INTO ServerDeviceKPI VALUES ('bad','t','2026-12-12T09:00:00.000Z',90,NULL);
+            ALTER TABLE StorageDeviceKPI ADD COLUMN memoryusage REAL;
+            UPDATE StorageDeviceKPI SET memoryusage=85;`);
+        const memory=`
+            let d=from_union!(ic::DeviceMemorySample,[ic::SERVER_KPI,ic::STORAGE_DEVICE_KPI]);
+            let m=d |> project({k:d.resource_kind,id:d.device_id,t:d.ts,u:d.memory_usage});
+            let latest=m |> top_per({k:m.k,id:m.id},desc(m.t),1);
+            let hot=latest |> filter(deny_none(latest.u>ic::MemoryUtilization(80.0)));
+            hot |> order_by(asc(hot.id)) |> truncate(10)`;
+        assert.deepEqual(run(memory).map(row=>row.id),['a','f','s']);
         const drill = access.replace('r |> order_by(desc(r.n),asc(r.id)) |> top(10)', `
             let best=r |> order_by(desc(r.n),asc(r.id)) |> top(1);
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
