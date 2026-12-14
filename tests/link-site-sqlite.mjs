@@ -197,6 +197,67 @@ try {
         assert.equal(count('filter('+match+' || '+offline+')'),7);
         assert.equal(count('filter('+match+' || !'+match+')'),9);
         assert.equal(count('filter(exists(ic::DEVICE_ATTACHED_LINK,d,l,d.resource_kind == ic::ResourceKind::Server))','l'),3);
+        db.exec(`UPDATE PhysicalServerView SET oriResId='origin';
+            CREATE TABLE PhysicalServerFan(id TEXT PRIMARY KEY,parentResId TEXT);
+            CREATE TABLE PhysicalServerPSU(id TEXT PRIMARY KEY,parentResId TEXT);
+            CREATE TABLE SYS_Fan(id TEXT PRIMARY KEY,parentResId TEXT);
+            CREATE TABLE SYS_PowerSupply(id TEXT PRIMARY KEY,parentResId TEXT);
+            INSERT INTO PhysicalServerFan VALUES ('a','origin'),('b','origin'),('wrong','sv');
+            INSERT INTO PhysicalServerPSU VALUES ('a','origin'),('b','origin'),('c','origin');
+            INSERT INTO SYS_Fan VALUES ('a','disk'),('orphan',NULL);`);
+        const traitInfo=renderInfo({}, {data:readPoints(graph,{ids:['ic::WithFan','ic::WithPower']})})
+            .map(item=>item.text).join('\n');
+        assert.match(traitInfo,/count\(d.fans\)/);
+        assert.match(traitInfo,/count\(d.power_supplies\)/);
+        const constraints='ic::DeviceBase + ic::WithFan + ic::WithPower';
+        const components=source=>`data rows=query_remote! {
+            ${source}
+            let o=d |> project({id:d.device_id,fans:count(d.fans),psu:count(d.power_supplies)});
+            o |> order_by(asc(o.id)) |> top(10)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        const directComponents=components(`let d=from_union!(${constraints},[ic::SERVER_DEVICE,ic::STORAGE_DEVICE]);`);
+        const combined=components(`let a=from(ic::SERVER_DEVICE);let b=from(ic::STORAGE_DEVICE);
+            let d=union_all!(${constraints},[a,b]);`);
+        for(const query of [directComponents,combined]){
+            assert.deepEqual(run(query),[{id:'disk',fans:1,psu:0},{id:'sv',fans:2,psu:3}]);
+            const fanOnly=query.replace(' + ic::WithPower','').replace(',psu:count(d.power_supplies)','');
+            assert.deepEqual(run(fanOnly),[{id:'disk',fans:1},{id:'sv',fans:2}]);
+            assert.throws(()=>compile(query.replace(' + ic::WithPower','')),/power_supplies.*ic::WithPower/);
+            assert.throws(()=>compile(query.replace('ic::WithPower','ic::WithFan')),/Duplicate union constraint/);
+        }
+        const optional=constraints.replaceAll('+ ic::','+ ?ic::');
+        for(const query of [directComponents,combined]){
+            const mixed=query.replace(constraints,optional).replace('ic::SERVER_DEVICE','ic::NETWORK_DEVICE');
+            assert.deepEqual(run(mixed),[
+                {id:'disk',fans:1,psu:0}, {id:'n1',fans:null,psu:null},
+                {id:'n2',fans:null,psu:null}, {id:'unknown',fans:null,psu:null}
+            ]);
+            assert.throws(()=>compile(mixed.replace('?ic::WithPower','?ic::WithTypo')),/未发布能力 ic::WithTypo/);
+            const rows=compile(query.replace('ic::WithPower','?ic::WithPower')).bindings.get('rows');
+            assert.equal(rows.type.inner.fields.psu.kind,'option');
+            assert.equal(rows.type.inner.fields.fans.name,'Int');
+        }
+        const partial=directComponents.replace('ic::STORAGE_DEVICE','ic::NETWORK_DEVICE');
+        assert.deepEqual(run(partial),[{id:'sv',fans:2,psu:3}]);
+        assert.throws(()=>compile(partial.replace('ic::SERVER_DEVICE','ic::PON_DEVICE')),/候选列表.*ic::WithFan.*ic::WithPower/);
+        const strict=combined.replace('ic::STORAGE_DEVICE','ic::NETWORK_DEVICE');
+        assert.throws(()=>compile(strict),/ic::NETWORK_DEVICE.*ic::WithFan.*ic::WithPower/);
+        assert.throws(()=>compile(strict.replace('ic::WithPower','?ic::WithPower')),/ic::NETWORK_DEVICE.*ic::WithFan/);
+        const symbols=new Map(Object.values(integration.checker.datasets).map(d=>[d.id,d.symbol]));
+        for(const scope of ['ALL','MANAGED']){
+            const query=directComponents.replace('[ic::SERVER_DEVICE,ic::STORAGE_DEVICE]','ic::DeviceBase::'+scope);
+            const scopeName='ic::DeviceBase::'+scope;
+            const members=graph.abstractDatasetUnions.get(scopeName).datasets.map(id=>symbols.get(id));
+            const expanded=query.replace(scopeName,'['+members.join(',')+']');
+            for(const target of [constraints,optional,constraints.replace('ic::WithPower','?ic::WithPower')]){
+                assert.deepEqual(run(expanded.replace(constraints,target)),run(query.replace(constraints,target)));
+            }
+            assert.deepEqual(run(query),run(directComponents));
+            const all=run(query.replace(constraints,optional));
+            assert.equal(all.length,scope==='ALL'?10:9);
+            assert.deepEqual(all.filter(row=>row.psu!==null),run(directComponents));
+            assert.ok(all.every(row=>row.psu!==null||row.fans===null));
+        }
     } finally {
         await integration.close();
     }
