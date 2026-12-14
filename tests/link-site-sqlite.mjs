@@ -163,6 +163,8 @@ try {
             result |> order_by(asc(result.id)) |> top(100)
         };answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(across).map(row=>row.id),['fc','n1','n2','pon','sv']);
+        assert.deepEqual(run(across.replace('grouped.device_id','grouped.peer.device_id')),run(across));
+        assert.throws(()=>compile(across.replace('grouped.device_id','grouped.src.device_id')),/grouped identity/);
         const siteFilter=`data rows=query_remote! {
             let d=from(ic::NETWORK_DEVICE);
             let s=from(ic::SITE);

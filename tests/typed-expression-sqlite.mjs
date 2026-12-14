@@ -128,6 +128,7 @@ try {
         assert.deepEqual(run(ranked.replace('label:dev.name','label:$.name')),expected);
         assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /declared group key, got missing/);
         assert.deepEqual(run(ranked.replace('avg(g.', 'avg(k.')), expected);
+        assert.deepEqual(run(ranked.replaceAll('g.device','g.k.device')),expected);
         assert.deepEqual(run(ranked.replace('group_by(k)','group_by({owner:k})').replaceAll('g.device','g.owner.device')), expected);
         assert.deepEqual(run(devices+'let all=dev |> group_by({});all |> project({n:count(),v:avg(dev.cpu)})'), [{n:4,v:50}]);
         const above = devices+'dev |> filter(deny_none(dev.cpu > avg(dev.cpu)))'+rank+' |> top(4)';

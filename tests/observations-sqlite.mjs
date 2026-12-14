@@ -55,6 +55,13 @@ try {
         assert.deepEqual(run(access), [
             {kind:{tag:'NetworkDevice'},id:'a',n:2}, {kind:{tag:'PonElement'},id:'b',n:2}
         ]);
+        const flat=access.replace('target:deny_none({kind:t.access_resource_kind, id:t.access_target_id})',
+            'kind:t.access_resource_kind, id:t.access_target_id');
+        assert.throws(()=>run(flat),/Nullable dimension access_target/);
+        assert.throws(()=>run(flat.replace(', id:t.access_target_id','')),/Incomplete grouping dimension/);
+        const named=access.replace('r |> order_by(desc(r.n),asc(r.id))',
+            'let out=r |> lookup_identity(r.id,r.kind,"label"); out |> order_by(asc(out.id))');
+        assert.deepEqual(run(named).map(row=>row.label),['甲','乙']);
         for(const key of ['access_target_id','access_resource_kind']){
             const tally=test=>run(`let t=from(ic::TERMINAL_DEVICE);
                 let hits=t |> filter(${test}(t.${key}));
@@ -116,6 +123,17 @@ try {
         assert.deepEqual(run(drill.replace('asc(r.id)','desc(r.id)')), []);
         assert.throws(()=>run(samples.replace('ic::DeviceCpuSample::ALL', '[ic::NETWORK_BOARD_KPI]')), /concrete member/);
         console.log('Polymorphic target uniqueness, ties, empty matches and cross-domain CPU sampling passed');
+        db.exec(`ALTER TABLE EntPonElement ADD COLUMN parentOltResId TEXT;
+            INSERT INTO EntPonElement(id,classification,parentOltResId) VALUES
+                ('olt1','ne.category.olt',NULL),('olt2','ne.category.olt',NULL),
+                ('onu1','ne.category.pon.onu','olt1'),('onu2','ne.category.pon.onu','olt1');`);
+        const children=`let olt=from(ic::PON_OLT); let onu=from(ic::PON_ONU);
+            let expanded=olt |> connect(allow_none(ic::PON_ONU_PARENT_OLT),onu,olt);
+            let g=expanded |> group_by(olt);
+            let out=g |> project({id:g.id,n:count(onu.id)});
+            out |> order_by(asc(out.id)) |> top(10)`;
+        assert.deepEqual(run(children),[{id:'olt1',n:2},{id:'olt2',n:0}]);
+        assert.throws(()=>run(children.replace('count(onu.id)','count(olt.id)')),/展开|multiplying/);
     } finally {
         await integration.close();
     }
