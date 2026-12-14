@@ -55,6 +55,10 @@ try {
         assert.deepEqual(run(access), [
             {kind:{tag:'NetworkDevice'},id:'a',n:2}, {kind:{tag:'PonElement'},id:'b',n:2}
         ]);
+        const direct=access.replace('group_by({target:deny_none({kind:t.access_resource_kind, id:t.access_target_id})})',
+            'group_by(deny_none({kind:t.access_resource_kind, id:t.access_target_id}))');
+        assert.deepEqual(run(direct),run(access));
+        assert.throws(()=>run(direct.replace(', id:t.access_target_id','')),/Composite group key/);
         const flat=access.replace('target:deny_none({kind:t.access_resource_kind, id:t.access_target_id})',
             'kind:t.access_resource_kind, id:t.access_target_id');
         assert.throws(()=>run(flat),/Nullable dimension access_target/);
@@ -62,6 +66,25 @@ try {
         const named=access.replace('r |> order_by(desc(r.n),asc(r.id))',
             'let out=r |> lookup_identity(r.id,r.kind,"label"); out |> order_by(asc(out.id))');
         assert.deepEqual(run(named).map(row=>row.label),['甲','乙']);
+        const terminalMatch = (left, op) => run(`
+            let t=from(ic::TERMINAL_DEVICE);
+            let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
+            let devices=d |> project({k:d.resource_kind, key:d.device_id}) |> distinct();
+            let refs=${left};
+            let hits=refs |> ${op};
+            hits |> group_by({}) |> project({n:count()})`)[0].n;
+        for(const input of ['t','t |> project({owner:t.access_target_id,kind:t.access_resource_kind})']){
+            assert.equal(terminalMatch(input,'filter(exists(devices))'),2);
+            assert.equal(terminalMatch(input,'filter(!exists(devices))'),5);
+            assert.equal(terminalMatch(input,'connect(deny_none(devices))'),2);
+            assert.equal(terminalMatch(input,'connect(allow_none(devices))'),7);
+        }
+        assert.throws(()=>run(`
+            let t=from(ic::TERMINAL_DEVICE);
+            let refs=t |> project({owner:t.access_target_id,kind:t.access_resource_kind});
+            let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
+            let hits=d |> connect(deny_none(refs));
+            hits |> group_by({}) |> project({n:count()})`),/unique right key/);
         for(const key of ['access_target_id','access_resource_kind']){
             const tally=test=>run(`let t=from(ic::TERMINAL_DEVICE);
                 let hits=t |> filter(${test}(t.${key}));
@@ -104,6 +127,8 @@ try {
             let latest=m |> top_per({k:m.k,id:m.id},desc(m.t),1);
             let hot=latest |> filter(deny_none(latest.u>ic::MemoryUtilization(80.0)));
             hot |> order_by(asc(hot.id)) |> truncate(10)`;
+        const regroupLatest=memory.slice(0,memory.indexOf('let hot='))+'latest |> group_by({}) |> project({n:count()})';
+        assert.deepEqual(run(regroupLatest),run(regroupLatest.replace('let latest=m', 'let stage=m').replace('latest |> group_by','let latest=stage |> top_per(stage,desc(stage.t),1); latest |> group_by')));
         assert.deepEqual(run(memory).map(row=>row.id),['a','f','s']);
         const latestSample=`
             let d=from_union!(ic::DeviceMemorySample,[ic::SERVER_KPI,ic::STORAGE_DEVICE_KPI]);
@@ -112,13 +137,35 @@ try {
             let result=hot |> project({id:d.device_id});
             result |> order_by(asc(result.id)) |> truncate(10)`;
         assert.deepEqual(run(latestSample).map(row=>row.id),['a','f','s']);
+        assert.deepEqual(run(latestSample.replace('{kind:d.resource_kind,id:d.device_id}','d')),run(latestSample));
+        assert.deepEqual(run(memory.replace('{k:m.k,id:m.id}','m')),run(memory));
+        const peaks=samples.slice(0,samples.indexOf('let g='))+`
+            let peaks=candidates |> top_per(d,desc(d.cpu_usage),1);
+            let result=peaks |> project({kind:d.resource_kind,id:d.device_id});
+            result |> order_by(asc(result.id)) |> top(10)`;
+        assert.deepEqual(run(peaks).filter(row=>row.id==='a').map(row=>row.kind.tag).sort(),['NetworkDevice','Server']);
         const drill = access.replace('r |> order_by(desc(r.n),asc(r.id)) |> top(10)', `
             let best=r |> order_by(desc(r.n),asc(r.id)) |> top(1);
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
             let s=d |> filter(is_some(d.cpu_usage))
                 |> project({k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts});
-            let z=s |> semi_join(best,s.key==best.id && s.k==best.kind);
+            let z=s |> filter(exists(best));
             z |> order_by(desc(z.c),asc(z.ts)) |> top(1)`);
+        assert.throws(()=>run(drill.replace('k:d.resource_kind,','')), /完整身份/);
+        assert.throws(()=>run(drill.replace('deny_none({kind:', 'allow_none({kind:')), /完整身份/);
+        const enriched=drill.replace('filter(exists(best))','connect(deny_none(best))');
+        const implicit=drill.replace(/\|> project\(\{k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts\}\)/,'')
+            .replace('let z=s |> filter(exists(best));',`let selected=s |> filter(exists(best));
+            let z=selected |> project({k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts});`);
+        assert.deepEqual(run(implicit),run(drill));
+        const implicitJoin=implicit.replace('filter(exists(best))','connect(deny_none(best))').replace('ts:d.ts}', 'ts:d.ts,kind:best.kind,id:best.id,n:best.n}');
+        assert.deepEqual(run(implicitJoin),run(enriched));
+        const joinedRow=implicitJoin.replace('n:best.n','n:selected.n').replace('nm:d.name','nm:selected.name');
+        assert.deepEqual(run(joinedRow),run(enriched));
+        assert.deepEqual(run(joinedRow.replace('let z=selected',
+            'let sibling=selected |> project({unused:d.invalid_member}); let z=selected')),run(enriched));
+        assert.equal(run(enriched)[0].n,2);
+        assert.throws(()=>run(enriched.replace('nm:d.name','n:d.name')), /distinct left and right/);
         assert.equal(run(drill)[0].c,90);
         assert.deepEqual(run(drill.replace('asc(r.id)','desc(r.id)')), []);
         assert.throws(()=>run(samples.replace('ic::DeviceCpuSample::ALL', '[ic::NETWORK_BOARD_KPI]')), /concrete member/);
@@ -133,6 +180,74 @@ try {
             let out=g |> project({id:g.id,n:count(onu.id)});
             out |> order_by(asc(out.id)) |> top(10)`;
         assert.deepEqual(run(children),[{id:'olt1',n:2},{id:'olt2',n:0}]);
+        const projected=`let parents=from(ic::PON_OLT).as!(olt) |> project({id:olt.id});
+            let children=from(ic::PON_ONU).as!(onu) |> project({child:onu.id});
+            let out=parents |> connect(allow_none(ic::PON_ONU_PARENT_OLT),children);
+            out |> order_by(asc(out.id),asc(out.child)) |> top(10)`;
+        assert.deepEqual(run(projected),[{id:'olt1',child:'onu1'},{id:'olt1',child:'onu2'},{id:'olt2',child:null}]);
+        assert.deepEqual(run(projected.replace('connect(allow_none(ic::PON_ONU_PARENT_OLT),children)',
+            'filter(!exists(ic::PON_ONU_PARENT_OLT,children))').replace(',asc(out.child)','')), [{id:'olt2'}]);
+        const rawChild=projected.replace('from(ic::PON_ONU).as!(onu) |> project({child:onu.id})','from(ic::PON_ONU)')
+            .replace('let out=parents', 'let matches=parents').replace('out |> order_by',`let out=matches |> project({id:parents.id,child:children.id});
+            out |> order_by`);
+        assert.deepEqual(run(rawChild),run(projected));
+        const rankedSource=`let src=from(ic::PON_OLT);
+            let first=src |> order_by(asc(src.id)) |> top(1);
+            first |> project({id:first.id})`;
+        assert.deepEqual(run(rankedSource),[{id:'olt1'}]);
+        assert.deepEqual(run(rankedSource.replace('project({id:first.id})','group_by({}) |> project({n:count()})')),[{n:1}]);
+        const inferred=`let parents=from(ic::PON_OLT).as!(olt) |> project({id:olt.id});
+            let linked=parents |> connect(allow_none(ic::PON_ONU_PARENT_OLT)).as!(onu);
+            let out=linked |> project({id:parents.id, child:onu.id});
+            out |> order_by(asc(out.id),asc(out.child)) |> top(10)`;
+        assert.deepEqual(run(inferred),run(projected));
+        const rankedConnect=inferred.replace(/let parents=.*?;/,'let src=from(ic::PON_OLT); let parents=src |> order_by(asc(src.id)) |> top(1);');
+        assert.deepEqual(run(rankedConnect),run(projected).slice(0,2));
+        const qualified=inferred.replace('id:olt.id','parent:olt.id').replace('parents.id, child:onu.id','linked.parent, child:linked.id');
+        assert.deepEqual(run(qualified),run(projected));
+        const perParent=qualified.replace('let out=linked |> project',`let picks=linked |> top_per(parents,asc(onu.id),1);
+            let out=picks |> project`).replace('linked.parent','picks.parent');
+        assert.deepEqual(run(perParent),[{id:'olt1',child:'onu1'},{id:'olt2',child:null}]);
+        const filtered=perParent.replace('let linked=parents',`let selected=parents |> filter(parents.parent == parents.parent);
+            let linked=selected`).replace('top_per(parents','top_per(selected');
+        assert.deepEqual(run(filtered),run(perParent));
+        assert.throws(()=>run(perParent.replace('top_per(parents','top_per(linked')),/多个身份/);
+        assert.throws(()=>run(perParent.replace('top_per(parents','top_per(onu')),/可空/);
+        const byParent=`let expanded=from(ic::PON_OLT).as!(olt)
+                |> connect(allow_none(ic::PON_ONU_PARENT_OLT)).as!(child);
+            let grouped=expanded |> group_by(olt);
+            let totals=grouped |> project({parent:grouped.id,n:count(child.id)});
+            let parents=totals |> order_by(desc(totals.n)) |> top(1);`;
+        const ranked=qualified.replace(/let parents=.*?;/,byParent);
+        assert.deepEqual(run(ranked),run(projected).slice(0,2));
+        assert.throws(()=>run(ranked.replace('parent:grouped.id','parent:count()')),/完整身份/);
+        const renamed=qualified.replace('let linked=parents',`let renamed=parents |> project({other:parents.parent});
+            let linked=renamed`).replace('linked.parent','linked.other');
+        assert.deepEqual(run(renamed),run(projected));
+        const twoSides=projected.replace('allow_none','deny_none').replace('out |> order_by(asc(out.id),asc(out.child))',`
+            let ids=out |> project({key:out.child});
+            let linked=ids |> connect(deny_none(ic::PON_ONU_PARENT_OLT)).as!(parent);
+            let result=linked |> project({id:parent.id,child:linked.key});
+            result |> order_by(asc(result.id),asc(result.child))`);
+        assert.deepEqual(run(twoSides),run(ranked));
+        const repeated=qualified.replace(/let parents=.*?;/,`let expanded=from(ic::PON_ONU).as!(child)
+                |> connect(deny_none(ic::PON_ONU_PARENT_OLT)).as!(olt);
+            let parents=expanded |> project({parent:olt.id});`);
+        assert.deepEqual(run(repeated).map(row=>row.child),['onu1','onu1','onu2','onu2']);
+        const recounted=inferred.replace('let out=linked |> project({id:parents.id, child:onu.id});',
+            `let grouped=linked |> group_by({id:parents.id});
+             let out=grouped |> project({id:grouped.id,n:count(onu.id)});`).replace(',asc(out.child)','');
+        assert.deepEqual(run(recounted),run(children));
+        const byInput=recounted.replace('group_by({id:parents.id})','group_by(parents)');
+        assert.deepEqual(run(byInput),run(children));
+        assert.throws(()=>run(byInput.replace('group_by(parents)','group_by(linked)')), /多个身份/);
+        assert.throws(()=>run(byInput.replace('group_by(parents)','group_by(onu)')), /可空/);
+        assert.deepEqual(run(byInput.replace('id:olt.id','key:olt.id').replace('id:grouped.id','id:grouped.key')),run(children));
+        assert.throws(()=>run(recounted.replace('count(onu.id)','count(parents.id)')), /展开|multiplying/);
+        const duplicated=recounted.replace('as!(olt) |> project',
+            'as!(olt) |> connect(deny_none(ic::PON_ONU_PARENT_OLT)).as!(prior) |> project');
+        assert.throws(()=>run(duplicated), /展开|multiplying/);
+        assert.throws(()=>run(inferred.replace('allow_none(ic::PON_ONU_PARENT_OLT)','ic::PON_ONU_PARENT_OLT')), /allow_none/);
         assert.throws(()=>run(children.replace('count(onu.id)','count(olt.id)')),/展开|multiplying/);
     } finally {
         await integration.close();

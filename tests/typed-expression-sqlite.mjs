@@ -66,7 +66,7 @@ try {
             let names=p |> project({owner:p.id,label:p.name});
             let picked=names |> order_by(desc(names.label)) |> top(2);
             let keys=picked |> project({key:picked.owner});
-            let hits=details |> semi_join(keys,details.id == keys.key);
+            let hits=details |> filter(exists(keys));
             hits |> order_by(asc(hits.fan)) |> top(10)`;
         assert.deepEqual(run(selected),[{id:'c',fan:'F4'}]);
         assert.throws(()=>check(`data ctx=context! {now:Context::Now};
@@ -82,7 +82,7 @@ try {
             let f=from(ic::SERVER_FAN);
             let details=f |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(d)
                 |> project({device:d.id,dev_name:d.name,fan_name:f.server_fan_name});
-            let matches=details |> inner_join(hits,details.device == hits.peer);
+            let matches=details |> connect(deny_none(hits));
             let out=matches |> project({dev_name:matches.dev_name,fan_name:matches.fan_name,mem:matches.mem});
             out |> order_by(asc(out.fan_name)) |> truncate(100)`;
         const fans = `let kpi=from(ic::SERVER_KPI).as!(k);
@@ -94,10 +94,13 @@ try {
             rows |> order_by(asc(rows.dev_name),asc(rows.fan_name)) |> truncate(100)`;
         const hot = ['F1','F2'].map(fan_name=>({dev_name:'A',fan_name,mem:85}));
         assert.deepEqual(run(fans),hot);
+        const latestCount=fans.slice(0,fans.indexOf('let fans='))+'hit |> group_by({}) |> project({n:count()})';
+        assert.deepEqual(run(latestCount),[{n:2}]);
+        assert.deepEqual(run(latestCount.replace('hit |> group_by','hit |> project({id:d.id}) |> group_by')),[{n:2}]);
         assert.deepEqual(run(inner),hot);
-        assert.equal(run(inner.replace('inner_join','left_join')).length,4);
-        assert.throws(()=>run(inner.replace('inner_join(hits,details.device == hits.peer)','inner_join(samples,details.device == samples.peer)')), /inner_join requires a proven unique/);
-        assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /inner_join requires distinct/);
+        assert.equal(run(inner.replace('connect(deny_none(hits))','connect(allow_none(hits))')).length,4);
+        assert.throws(()=>run(inner.replace('connect(deny_none(hits))','connect(deny_none(samples))')), /connect requires a proven unique/);
+        assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /完整身份|connect requires distinct/);
         assert.throws(()=>check(`data ctx=context! {now:Context::Now};
             data rows=query_remote! {let k=from(ic::SERVER_KPI);
             let g=k |> filter(k.server_kpi_ts_raw < ctx.now) |> group_by({});
@@ -113,7 +116,7 @@ try {
             let p=t |> project({name:f.server_fan_name});
             p |> order_by(asc(p.name)) |> top(20)`),
             [{name:'F1',partition_total_count:4,partition_fetched_count:1}]);
-        assert.throws(()=>check('data x=a |> semi_join(b,a.id == b.id);',checker,options), /same query_remote! block/);
+        assert.throws(()=>check('data x=a |> connect(allow_none(b));',checker,options), /same query_remote! block/);
         const devices = `
             let k=from(ic::NETWORK_DEVICE_KPI);
             let d=from(ic::NETWORK_DEVICE);
@@ -140,9 +143,15 @@ try {
         assert.deepEqual(result.values.r,expected);
         assert.match(JSON.stringify(result.answer), /共 4 条，展示 2 条/);
         assert.throws(()=>run(ranked.replace('d.device_name','g.device_name')), /does not determine device_name/);
-        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:count()')), /select or rename/);
+        assert.deepEqual(run(ranked.replace('label:dev.name','label:is_some(dev.name)')), [{label:false,value:80},{label:true,value:50}]);
+        assert.throws(()=>run(ranked.replace('value:dev.cpu','value:count()')), /group_by|aggregate/);
         assert.throws(()=>run(ranked.replace('value:dev.cpu','value:dev.missing')), /unknown column/);
-        assert.throws(()=>run(ranked+' |> filter(True)'), /Unsupported remote/);
+        const leaders = devices+'let leaders=dev'+rank+' |> top(2);';
+        assert.deepEqual(run(leaders+'leaders |> filter(is_some(leaders.name))').map(row=>row.name),['current']);
+        assert.deepEqual(run(leaders+'leaders |> group_by({}) |> project({n:count(),v:avg(leaders.cpu)})'),[{n:2,v:65}]);
+        assert.deepEqual(run(leaders+'leaders |> order_by(asc(leaders.cpu)) |> top(1)').map(row=>row.cpu),[50]);
+        assert.deepEqual(run(leaders.replace('top(2)','nth(2)')+'leaders |> filter(is_some(leaders.name))').map(row=>row.cpu),[50]);
+        assert.deepEqual(run(leaders+'let renamed=leaders |> project({label:leaders.name}); renamed |> filter(is_some(renamed.label))'),[{label:'current'}]);
         assert.throws(()=>run(ranked.replace('group_by(k)','group_by({owner:k})').replace('id:g.', 'id:g.owner.')), /unambiguous source/);
         const subnet = `let o=from(ic::PON_DEVICE);
 let k=from(ic::PON_DEVICE_KPI);
@@ -169,16 +178,16 @@ let b=from(ic::PON_DEVICE);
 let details=a |> project({device:a.id});
 let ranked0=b |> group_by(b) |> project({ranked_device:b.id,n:count()});
 let ranked=ranked0 |> order_by(asc(ranked0.ranked_device)) |> top(5);
-let joined=details |> left_join(ranked,details.device == ranked.ranked_device);
+let joined=details |> connect(allow_none(ranked));
 let matched=joined |> filter(is_some(joined.ranked_device));
 matched |> truncate_per({device:matched.device},asc(matched.device),4)
   |> order_by(asc(matched.device)) |> top(20)`;
         const unfiltered = partition.replace('joined |> filter(is_some(joined.ranked_device))','joined');
-        for (const query of [partition,unfiltered.replace('left_join','semi_join'),unfiltered.replace('left_join','inner_join')]) {
+        for (const query of [partition,unfiltered.replace('connect(allow_none(ranked))','filter(exists(ranked))'),unfiltered.replace('connect(allow_none(ranked))','connect(deny_none(ranked))')]) {
             assert.equal(run(query).length, 3);
             assert.throws(() => run(query.replace('top(20)','top(19)')), /truncate_per requires a final limit.*20/);
         }
-        for (const query of [unfiltered, unfiltered.replace('left_join','anti_join'),
+        for (const query of [unfiltered, unfiltered.replace('connect(allow_none(ranked))','filter(!exists(ranked))'),
             partition.replace('is_some(joined.ranked_device)','is_some(joined.ranked_device) || is_none(joined.ranked_device)')]) {
             assert.throws(() => run(query), /truncate_per requires a proven partition count bound/);
         }

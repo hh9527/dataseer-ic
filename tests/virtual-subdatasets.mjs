@@ -248,13 +248,13 @@ try {
 
     const populations = 'let all = from(ic::PON_DEVICE).as!(a) |> project({id:a.id}); ' +
         'let olt = from(ic::PON_OLT).as!(b) |> project({id:b.id}); ';
-    for (const [operator, id] of [['semi_join', 'olt'], ['anti_join', 'onu']]) {
-        assert.deepEqual(query(populations + 'let selected = all |> ' + operator +
-            '(olt, all.id == olt.id); selected |> order_by(asc(selected.id)) |> top(3)'), [{id}]);
+    for (const [operator, id] of [['exists(olt)', 'olt'], ['!exists(olt)', 'onu']]) {
+        assert.deepEqual(query(populations + 'let selected = all |> filter(' + operator +
+            '); selected |> order_by(asc(selected.id)) |> top(3)'), [{id}]);
     }
 
     assert.deepEqual(query(populations +
-        'let selected = all |> semi_join(olt, all.id == olt.id); ' +
+        'let selected = all |> filter(exists(olt)); ' +
         'let groups = selected |> group_by({id:selected.id}); ' +
         'let counted = groups |> project({id:groups.id,n:count()}); ' +
         'counted |> order_by(asc(counted.id)) |> top(3)'), [{id:'olt',n:1}]);
@@ -263,11 +263,11 @@ try {
         'let b = from(ic::PON_OLT); let g = b |> group_by({id:b.id}); ' +
         'let counts = g |> project({olt_id:g.id,n:count()}); ';
     assert.deepEqual(query(groupedPopulation +
-        'let joined = all |> left_join(counts, all.id == counts.olt_id); joined |> order_by(asc(joined.id)) |> top(3)'),
+        'let joined = all |> connect(allow_none(counts)); joined |> order_by(asc(joined.id)) |> top(3)'),
         [{id:'olt',olt_id:'olt',n:1},{id:'onu',olt_id:null,n:null}]);
-    assert.throws(() => query(populations +
-        'let joined = all |> left_join(olt, all.id == olt.id); joined |> order_by(asc(joined.id)) |> top(3)'),
-        /requires a proven unique right key|distinct left and right projection names/);
+    assert.deepEqual(query(populations +
+        'let joined = all |> connect(allow_none(olt)); joined |> order_by(asc(joined.id)) |> top(3)'),
+        [{id:'olt'},{id:'onu'}]);
     assert.deepEqual(query('let a = from(ic::PON_DEVICE); a |> group_by({}) |> project({n:count_if(a.id == a.id)})'),
         [{n:2}]);
 

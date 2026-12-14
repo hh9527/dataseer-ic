@@ -319,7 +319,7 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-composition:
+test-composition: test-dataset
     node tests/remote-metrics.mjs vendors/lab-ontology/dist/ic-model.wasm
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
@@ -402,3 +402,8 @@ exam port *args:
 # 用隔离的模拟 DSH 验收独立考官。
 test-exam-service:
     @node tests/exam-service.mjs
+
+# Dataset 组合矩阵，可按用例编号过滤。
+[positional-arguments]
+test-dataset pattern="":
+    timeout 300 node tests/dataset-matrix.mjs vendors/lab-ontology/dist/ic-model.wasm "$1"

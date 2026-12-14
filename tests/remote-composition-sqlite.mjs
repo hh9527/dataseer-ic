@@ -51,7 +51,7 @@ data switches = query_remote! {
     let counts = grouped |> project({count_id:grouped.identity, alarm_count:count()});
     let d = from(ic::NETWORK_DEVICE);
     let devices = d |> project({device_id:d.id, device_name:d.device_name});
-    let joined = devices |> left_join(counts, devices.device_id == counts.count_id);
+    let joined = devices |> connect(allow_none(counts));
     let rows = joined |> project({id:joined.device_id, name:joined.device_name, n:joined.alarm_count |> unwrap_or(0)});
     rows |> order_by(asc(rows.id)) |> top(110)
 };`;
@@ -63,7 +63,7 @@ data fans = query_remote! {
     let hot = latest |> filter((latest.mem > ic::MemoryUtilization(80.0)) |> unwrap_or(False));
     let fans = from(ic::SERVER_FAN).as!(fan) |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(owner);
     let listings = fans |> project({owner_id:owner.id, fan_name:fan.server_fan_name});
-    let selected = listings |> semi_join(hot, listings.owner_id == hot.reading_id);
+    let selected = listings |> filter(exists(hot));
     selected |> order_by(asc(selected.fan_name)) |> top(110)
 };`;
         const alarmNames = `
@@ -85,6 +85,14 @@ data alarm_names = query_remote! {
         const run = (body, figure = 'Table(data=r)', params = '') => resolve(check(
             params + 'data r=query_remote! {' + body + '};answer tree! {Answer [' + figure + ']};',
             integration.checker, options), {}, {contextContractId: options.contextContractId, model: integration.executor});
+        const preferred=`let a=from(ic::CURRENT_ALARM); let d=from(ic::NETWORK_DEVICE);
+            let matches=a |> filter(exists(ic::ALARM_MAIN_NETWORK_DEVICE,a,d,d.id == ic::NetworkDeviceById("sw-a")));
+            matches |> group_by({}) |> project({n:count()})`;
+        assert.deepEqual(run(preferred).values.r,[{n:2}]);
+        assert.deepEqual(run(preferred.replace('exists(', '!exists(')).values.r,[{n:3}]);
+        db.exec("UPDATE EntNetworkElementView SET sn='sw-b' WHERE id='sw-a'");
+        assert.deepEqual(run(preferred).values.r,[{n:1}]);
+        db.exec("UPDATE EntNetworkElementView SET sn='sn-a' WHERE id='sw-a'");
         const devices = 'let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);';
         const filtered = devices + 'd |> filter(d.resource_kind != excluded) |> group_by({}) |> project({n:count()})';
         for (const variant of ['Server','NetworkDevice']) {
@@ -101,21 +109,21 @@ data alarm_names = query_remote! {
             let g=b |> group_by(peer);
             let counts=g |> project({key:peer.id,n:count()});
             let best=counts |> order_by(desc(counts.n),asc(counts.key)) |> top(1);
-            let sel=rows |> semi_join(best,rows.id == best.key);`;
+            let sel=rows |> filter(exists(best));`;
         const trend=selectedReadings+`
             let buckets=sel |> group_by({time:sel.ts,device:sel.id});
             let points=buckets |> project({time:buckets.time,device:buckets.device,n:count()});
             points |> pivot({index:$.time,columns:$.device,values:$.n,max_rows:4,max_columns:2})`;
         assert.deepEqual(run(trend).values.r.map(r=>[r.device,r.n]),[['server-502',1],['server-502',1]]);
-        assert.throws(()=>run(trend.replace('semi_join','anti_join')), /Pivot columns exceed max_columns/);
+        assert.throws(()=>run(trend.replace('filter(exists(', 'filter(!exists(')), /Pivot columns exceed max_columns/);
         assert.throws(()=>run(trend.replace('top(1)','top(3)')), /Pivot columns exceed max_columns/);
         const total=selectedReadings+'sel |> group_by({}) |> project({n:count()})';
         assert.deepEqual(run(total).values.r,[{n:2}]);
-        assert.deepEqual(run(total.replace('semi_join','anti_join')).values.r,[{n:501}]);
+        assert.deepEqual(run(total.replace('filter(exists(', 'filter(!exists(')).values.r,[{n:501}]);
         const duplicates=total.replace('counts |> order_by(desc(counts.n),asc(counts.key)) |> top(1)',
             'b |> project({key:peer.id})').replace(/let g=b[^;]+;\s*let counts=g[^;]+;/,'');
         assert.deepEqual(run(duplicates).values.r,[{n:503}]);
-        assert.deepEqual(run(duplicates.replace('semi_join','anti_join')).values.r,[{n:0}]);
+        assert.deepEqual(run(duplicates.replace('filter(exists(', 'filter(!exists(')).values.r,[{n:0}]);
         const tenants = devices + 'let t=from(ic::TENANT);';
         const fd=`
             let d=from(ic::NETWORK_DEVICE);
@@ -141,7 +149,7 @@ data alarm_names = query_remote! {
             let c=g |> project({id:g.id,n:count()});
             let a=from(ic::TENANT);
             let allrows=a |> project({tid:a.tenant_id});
-            let z=allrows |> left_join(c,allrows.tid == c.id);
+            let z=allrows |> connect(allow_none(c));
             let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
             o |> order_by(asc(o.tenant)) |> top(10)`;
         assert.deepEqual(run(byTenant).values.r.map(row => row.n), [0,0,504]);

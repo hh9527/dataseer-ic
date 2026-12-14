@@ -35,7 +35,7 @@ data series = query_remote! {
         ts:samples.ts,
         rate:samples.ne_unreachable_rate
     });
-    let selected = observations |> semi_join(qualified, observations.olt == qualified.olt);
+    let selected = observations |> filter(exists(qualified));
     selected |> order_by(asc(selected.olt),asc(selected.ts)) |> truncate(110)
 };
 answer tree! { Answer [Table(data=series)] };

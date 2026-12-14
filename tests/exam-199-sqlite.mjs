@@ -46,7 +46,7 @@ try {
         let counts=g |> project({tid:t.tenant_id,n:count()});
         let a=from(ic::TENANT);
         let allrows=a |> project({id:a.tenant_id,name:a.tenant_name});
-        let joined=allrows |> left_join(counts,allrows.id == counts.tid);
+        let joined=allrows |> connect(allow_none(counts));
         let o=joined |> project({id:joined.id,name:joined.name,n:joined.n |> unwrap_or(0)});
         o |> order_by(asc(o.id)) |> top(110)`;
     const tenantSql = sources => `
@@ -138,7 +138,7 @@ try {
         let counts=g |> project({id:d.id,n:count_if(((k.device_cpu_sample > ic::CpuUtilization(98.0)) |> unwrap_or(False)))});
         let selected=counts |> filter(counts.n > 5);
         let points=j |> project({id:d.id,ts:k.device_kpi_ts_raw,cpu:k.device_cpu_sample});
-        let kept=points |> semi_join(selected,points.id == selected.id);
+        let kept=points |> filter(exists(selected));
         kept |> order_by(asc(kept.id),asc(kept.ts)) |> truncate(110)`,`
         WITH pts AS (SELECT d.id AS id,k.ts,k.cpuUsage AS cpu FROM NetworkDeviceKPI k
             JOIN EntNetworkElementView d ON d.id=k.resId WHERE k.ts>=? AND k.ts<? AND k.cpuUsage IS NOT NULL)
