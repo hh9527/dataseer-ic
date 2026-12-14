@@ -22,8 +22,8 @@ try {
         INSERT INTO EntNetworkElementView(id,sn,name,tenantId,classification) VALUES
           ('sw-a', 'sn-a', '同名交换机', 'tenant', 'LSW'),
           ('sw-b', 'sn-b', '同名交换机', 'tenant', 'LSW');
-        CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
-        INSERT INTO T_CURRENT_ALARM VALUES
+        CREATE TABLE T_CURRENT_ALARM(SEVERITY INTEGER, CSN INTEGER, MEDN TEXT, MECATEGORY TEXT, TENANTID TEXT, CLEARED INTEGER);
+        INSERT INTO T_CURRENT_ALARM(CSN,MEDN,MECATEGORY,TENANTID,CLEARED) VALUES
           (1, 'sw-a', 'NetworkElement', 'tenant', 0),
           (2, 'sn-a', 'NetworkElement', 'tenant', 0),
           (3, 'sw-b', 'NetworkElement', 'tenant', 1),
@@ -85,6 +85,26 @@ data alarm_names = query_remote! {
         const run = (body, figure = 'Table(data=r)', params = '') => resolve(check(
             params + 'data r=query_remote! {' + body + '};answer tree! {Answer [' + figure + ']};',
             integration.checker, options), {}, {contextContractId: options.contextContractId, model: integration.executor});
+        const completion=`let a=from(ic::CURRENT_ALARM);
+            let grouped=a |> group_by({level:deny_none(a.alarm_severity)});
+            let totals=grouped |> project({level:grouped.level,n:count()}) |> include_empty();
+            totals |> order_by(asc(totals.level))`;
+        assert.deepEqual(run(completion).values.r.map(row=>row.n),[0,0,0,0]);
+        const retained=run(completion.replace('deny_none','allow_none')).values.r;
+        assert.deepEqual(retained.map(row=>row.n).sort(),[0,0,0,0,5]);
+        const filteredUnion=`let net=from(ic::NETWORK_DEVICE).as!(n) |> filter(n.device_name == "同名交换机");
+            let servers=from(ic::SERVER_DEVICE).as!(s) |> filter(s.name == "server-2");
+            let devices=union_all!(ic::DeviceBase,[net,servers]);
+            let joined=devices |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(a);
+            let events=joined |> project({id:a.alarm_csn});
+            events |> order_by(asc(events.id)) |> truncate(10)`;
+        assert.deepEqual(run(filteredUnion).values.r.map(row=>row.id),[1,2,3]);
+        const population=`let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);
+            let selected=d |> filter(deny_none(d.resource_class == ic::ResourceClass::NetworkSwitch));
+            let facts=selected |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(a);
+            facts |> group_by({}) |> project({n:count()})`;
+        assert.deepEqual(run(population).values.r,[{n:3}]);
+        assert.deepEqual(run(population.replace('selected |> connect','d |> connect')).values.r,[{n:4}]);
         const preferred=`let a=from(ic::CURRENT_ALARM); let d=from(ic::NETWORK_DEVICE);
             let matches=a |> filter(exists(ic::ALARM_MAIN_NETWORK_DEVICE,a,d,d.id == ic::NetworkDeviceById("sw-a")));
             matches |> group_by({}) |> project({n:count()})`;

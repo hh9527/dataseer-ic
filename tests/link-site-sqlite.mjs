@@ -114,6 +114,11 @@ try {
         // Device ID, serial fallback and an identical ID in the wrong tenant.
         const matchDevices='let matched=a |> filter(exists(devices));';
         assert.equal(alarmCount(matchDevices),2);
+        assert.equal(alarmCount(`
+            let joined=d |> connect(allow_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(event);
+            let grouped=joined |> group_by(d);
+            let matched=grouped |> project({id:grouped.device_id,n:count_distinct(event.alarm_csn)});
+        `),3);
         assert.equal(alarmCount(matchDevices.replace('exists(', '!exists(')),4);
         assert.throws(()=>alarmCount(matchDevices,'key:d.device_id'),/完整身份/);
         for(const op of ['filter(exists(devices))','connect(deny_none(devices))']){
@@ -231,6 +236,20 @@ try {
             result |> order_by(asc(result.id)) |> top(100)
         };answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(across).map(row=>row.id),['fc','n1','n2','pon','sv']);
+        assert.throws(()=>compile(across.replace('id:grouped.device_id','id:grouped.device_id,n:count()')),
+            /count_distinct/);
+        db.exec("UPDATE EntNetworkElementView SET name='local' WHERE id='n1'");
+        const byName=across.replace('src.resource_kind==ic::ResourceKind::NetworkDevice',
+            'contains(src.name,"loc")');
+        assert.deepEqual(run(byName).map(row=>row.id),['fc','n2','sv']);
+        const details=across.replace('let grouped=others |> group_by(peer);',
+            `let pairs=others |> project({id:peer.device_id,kind:peer.resource_kind,link_id:link.physical_link_id});
+             let grouped=pairs |> group_by({device_id:pairs.id,kind:pairs.kind});`)
+            .replace('id:grouped.device_id','id:grouped.device_id,kind:grouped.kind,n:count_distinct(pairs.link_id)')
+            .replace('asc(result.id)','asc(result.kind),asc(result.id)');
+        const endpointCounts=run(details);
+        assert.deepEqual(endpointCounts.map(row=>row.id).sort(),run(across).map(row=>row.id));
+        assert.ok(endpointCounts.every(row=>row.n>0));
         assert.deepEqual(run(across.replace('grouped.device_id','grouped.peer.device_id')),run(across));
         assert.throws(()=>compile(across.replace('grouped.device_id','grouped.src.device_id')),/grouped identity/);
         const siteFilter=`data rows=query_remote! {
