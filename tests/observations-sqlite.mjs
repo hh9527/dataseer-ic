@@ -127,6 +127,13 @@ try {
             let latest=m |> top_per({k:m.k,id:m.id},desc(m.t),1);
             let hot=latest |> filter(deny_none(latest.u>ic::MemoryUtilization(80.0)));
             hot |> order_by(asc(hot.id)) |> truncate(10)`;
+        const wide=memory.slice(0,memory.indexOf('let latest='))+`
+            let w=m |> wide_per({k:m.k,id:m.id},desc(m.t),2);
+            w |> order_by(asc(w.id)) |> top(10)`;
+        const wideRows=run(wide);
+        assert.deepEqual(wideRows.map(r=>[r.id,r.u_1,r.u_2]),[['a',95,null],['bad',null,95],['f',85,null],['s',85,null]]);
+        assert.ok(wideRows[1].t_1>wideRows[1].t_2);
+        assert.equal(wideRows[0].t_2,null);
         const regroupLatest=memory.slice(0,memory.indexOf('let hot='))+'latest |> group_by({}) |> project({n:count()})';
         assert.deepEqual(run(regroupLatest),run(regroupLatest.replace('let latest=m', 'let stage=m').replace('latest |> group_by','let latest=stage |> top_per(stage,desc(stage.t),1); latest |> group_by')));
         assert.deepEqual(run(memory).map(row=>row.id),['a','f','s']);
@@ -203,6 +210,16 @@ try {
         assert.deepEqual(run(inferred),run(projected));
         const rankedConnect=inferred.replace(/let parents=.*?;/,'let src=from(ic::PON_OLT); let parents=src |> order_by(asc(src.id)) |> top(1);');
         assert.deepEqual(run(rankedConnect),run(projected).slice(0,2));
+        const reconnect=matched=>inferred.replace(/let parents=.*?;/,`
+            let src=from(ic::PON_OLT);
+            let ids=from(ic::PON_OLT).as!(other) |> project({key:other.id});
+            let picked=ids |> order_by(asc(ids.key)) |> top(1);
+            let parents=src |> ${matched};`);
+        for(const op of ['filter(exists(picked))','connect(deny_none(picked)).as!(hit)']){
+            assert.deepEqual(run(reconnect(op)),run(projected).slice(0,2));
+        }
+        assert.deepEqual(run(reconnect('filter(!exists(picked))')),run(projected).slice(2));
+        assert.throws(()=>run(reconnect('connect(allow_none(picked)).as!(hit)')),/多个可用/);
         const qualified=inferred.replace('id:olt.id','parent:olt.id').replace('parents.id, child:onu.id','linked.parent, child:linked.id');
         assert.deepEqual(run(qualified),run(projected));
         const perParent=qualified.replace('let out=linked |> project',`let picks=linked |> top_per(parents,asc(onu.id),1);
@@ -238,6 +255,10 @@ try {
             `let grouped=linked |> group_by({id:parents.id});
              let out=grouped |> project({id:grouped.id,n:count(onu.id)});`).replace(',asc(out.child)','');
         assert.deepEqual(run(recounted),run(children));
+        const conditional=recounted.replace('count(onu.id)','count_if(present)')
+            .replace('let grouped=', 'let present=is_some(onu.id); let grouped=');
+        assert.deepEqual(run(conditional),run(children));
+        assert.throws(()=>run(conditional.replace('is_some','is_none')), /展开|multiplying|对端/);
         const byInput=recounted.replace('group_by({id:parents.id})','group_by(parents)');
         assert.deepEqual(run(byInput),run(children));
         assert.throws(()=>run(byInput.replace('group_by(parents)','group_by(linked)')), /多个身份/);
@@ -249,6 +270,17 @@ try {
         assert.throws(()=>run(duplicated), /展开|multiplying/);
         assert.throws(()=>run(inferred.replace('allow_none(ic::PON_ONU_PARENT_OLT)','ic::PON_ONU_PARENT_OLT')), /allow_none/);
         assert.throws(()=>run(children.replace('count(onu.id)','count(olt.id)')),/展开|multiplying/);
+        db.exec(`INSERT INTO ServerDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES
+            ('a','t','2026-12-11T09:00:00.001Z',1),('a','t','2026-12-11T09:00:00.002Z',2),
+            ('a','t','2026-12-11T09:00:00.003Z',3),('a','t','2026-12-11T09:00:00.005Z',5),
+            ('a','t',NULL,0)`);
+        const buckets=`let k=from(ic::SERVER_KPI);
+            let g=k |> group_by({slot:deny_none(fixed_bucket(k.server_kpi_ts_raw,DateTimeUtc("2026-12-11T09:00:00.001Z"),2,2))});
+            let totals=g |> project({slot:g.slot,n:count()});
+            totals |> order_by(asc(totals.slot))`;
+        assert.deepEqual(run(buckets).map(row=>row.n),[2,1]);
+        assert.deepEqual(run(buckets.replace('deny_none','allow_none')).map(row=>row.n).sort(),[1,2,5]);
+        assert.throws(()=>run(buckets.replace(',2,2)',',0,2)')),/positive integer/);
     } finally {
         await integration.close();
     }
