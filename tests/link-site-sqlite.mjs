@@ -152,6 +152,26 @@ try {
                 |> filter(deny_none(local.ne_os_version=="V"))
                 |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(l)`);
         assert.deepEqual(run(chain).map(row=>row.id),['n1','n2','pon']);
+        const across=`data rows=query_remote! {
+            let src=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let local=src |> filter(src.resource_kind==ic::ResourceKind::NetworkDevice);
+            let links=local |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(link);
+            let peers=links |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(peer);
+            let others=peers |> filter(src.resource_kind!=peer.resource_kind || src.device_id!=peer.device_id);
+            let grouped=others |> group_by(peer);
+            let result=grouped |> project({id:grouped.device_id});
+            result |> order_by(asc(result.id)) |> top(100)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        assert.deepEqual(run(across).map(row=>row.id),['fc','n1','n2','pon','sv']);
+        const siteFilter=`data rows=query_remote! {
+            let d=from(ic::NETWORK_DEVICE);
+            let s=from(ic::SITE);
+            let matched=d |> filter(exists(ic::DEVICE_BELONGS_TO_SITE,d,s,deny_none(s.site_name=="同名")));
+            let linked=matched |> connect(deny_none(ic::DEVICE_BELONGS_TO_SITE),d,s);
+            let result=linked |> project({id:s.site_id});
+            result |> order_by(asc(result.id)) |> top(100)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        assert.deepEqual(run(siteFilter),[{id:'a'},{id:'a'}]);
         assert.throws(()=>compile(groupedLinks.replace('count_distinct(l.physical_link_id)','count()')), /展开|重复/);
         const ids=run(expanded).map(row=>row.id);
         assert.equal(ids.filter(id=>id==='n1').length,4);

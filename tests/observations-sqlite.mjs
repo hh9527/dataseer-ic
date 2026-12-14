@@ -98,6 +98,13 @@ try {
             let hot=latest |> filter(deny_none(latest.u>ic::MemoryUtilization(80.0)));
             hot |> order_by(asc(hot.id)) |> truncate(10)`;
         assert.deepEqual(run(memory).map(row=>row.id),['a','f','s']);
+        const latestSample=`
+            let d=from_union!(ic::DeviceMemorySample,[ic::SERVER_KPI,ic::STORAGE_DEVICE_KPI]);
+            let latest=d |> top_per({kind:d.resource_kind,id:d.device_id},desc(d.ts),1);
+            let hot=latest |> filter(deny_none(d.memory_usage>ic::MemoryUtilization(80.0)));
+            let result=hot |> project({id:d.device_id});
+            result |> order_by(asc(result.id)) |> truncate(10)`;
+        assert.deepEqual(run(latestSample).map(row=>row.id),['a','f','s']);
         const drill = access.replace('r |> order_by(desc(r.n),asc(r.id)) |> top(10)', `
             let best=r |> order_by(desc(r.n),asc(r.id)) |> top(1);
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
