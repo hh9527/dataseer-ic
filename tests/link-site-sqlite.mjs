@@ -128,10 +128,49 @@ try {
         assert.deepEqual(route.edges[0].cardinality,{from:'Many0',to:'Many0'});
         const info=renderInfo({}, {data:readPoints(graph,{ids:['ic::DEVICE_ATTACHED_LINK']})})[0].text;
         assert.match(info,/任一端/);
-        assert.doesNotMatch(info,/connect\(/);
+        assert.match(info,/connect\(deny_none\(ic::DEVICE_ATTACHED_LINK\)/);
+        const endpoints=`data rows=query_remote! {
+            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let l=from(ic::PHYSICAL_LINK);
+            let n=from(ic::NETWORK_DEVICE);
+            let hits=d |> filter(exists(ic::DEVICE_ATTACHED_LINK,d,l,
+                exists(ic::PHYSICAL_LINK_ATTACHED_DEVICE,l,n,deny_none(n.ne_os_version=="V"))));
+            let rows=hits |> project({id:d.device_id});
+            rows |> order_by(asc(rows.id)) |> top(100)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        assert.deepEqual(run(endpoints).map(row=>row.id),['n1','n2','pon']);
+        const expanded=endpoints.replace(/let hits=[^;]+;/,
+            'let hits=l |> connect(deny_none(ic::DEVICE_ATTACHED_LINK),d,l);');
+        const ids=run(expanded).map(row=>row.id);
+        assert.equal(ids.filter(id=>id==='n1').length,4);
+        assert.equal(ids.filter(id=>id==='pon').length,3);
+        assert.ok(!ids.includes('other'));
+        assert.equal(ids.filter(id=>id==='spl').length,1);
+        const managed=expanded.replace('DeviceBase::ALL','DeviceBase::MANAGED');
+        assert.deepEqual(run(managed).map(row=>row.id),ids.filter(id=>id!=='spl'));
+        assert.deepEqual(run(expanded.replace('ic::DeviceBase::ALL','[ic::PON_OLT,ic::PON_ONU]')).map(row=>row.id),
+            ids.filter(id=>id==='pon'||id==='onu'));
+        const classes=expanded.replace('ic::DeviceBase::ALL','[ic::PON_DEVICE]').replace('id:d.device_id','id:d.device_id,kind:d.resource_class');
+        assert.deepEqual(Object.fromEntries(run(classes).map(row=>[row.id,row.kind.tag])),{pon:'PonOlt',onu:'PonOnu',spl:'PonSplitter'});
+        assert.throws(()=>compile(expanded.replace('deny_none','allow_none')), /requires deny_none/);
+        const branches=`data rows=query_remote! {
+            let l=from(ic::PHYSICAL_LINK);
+            let a=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_DEVICE)).as!(network);
+            let b=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_SERVER)).as!(server);
+            let devices=union_all!(ic::DeviceBase,[a,b]);
+            let rows=devices |> project({id:devices.device_id});
+            rows |> order_by(asc(rows.id)) |> top(100)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        assert.deepEqual(run(branches).map(row=>row.id),ids.filter(id=>['n1','n2','unknown','sv'].includes(id)));
+        const unique=branches.replace('let rows=devices |> project({id:devices.device_id});',
+            'let groups=devices |> group_by({id:devices.device_id}); let rows=groups |> project({id:groups.id});');
+        assert.deepEqual(run(unique).map(row=>row.id),['n1','n2','sv','unknown']);
+        assert.throws(()=>compile(unique.replace('id:groups.id','id:groups.id,n:count()')),/展开|multiply|multiplying/);
+        assert.throws(()=>compile(branches.replace('[a,b]','[l,b]')),error=>
+            /ic::PHYSICAL_LINK cannot align/.test(error.message)&&!error.message.includes('cast_as'));
         const match='exists(ic::DEVICE_ATTACHED_LINK,d,l,deny_none(l.physical_link_status == ic::PhysicalLinkStatus::Fault))';
         const count=(step,root='d')=>run(`data rows=query_remote! {
-            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let d=from_union!(ic::DeviceBase,ic::DeviceBase::MANAGED);
             let l=from(ic::PHYSICAL_LINK);
             let selected=${root} |> ${step};
             let g=selected |> group_by({});
