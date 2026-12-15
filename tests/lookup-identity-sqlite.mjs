@@ -10,7 +10,7 @@ const integration = await createIntegration({model, database:path});
 const db = new DatabaseSync(':memory:');
 const order = 'order_by(desc(r.alarms), asc(r.id))';
 const population = `
-    let a = from(ic::CURRENT_ALARM);
+    let a = from(ic::CurrentAlarm::SOURCE);
     let grouped = a |> group_by({dev:deny_none({kind:a.resource_kind, id:a.main_device_id})});
     let r = grouped |> project({kind:grouped.kind, id:grouped.id, alarms:count()});
 `;
@@ -24,8 +24,8 @@ ${count?"data total=rows.total_count;":""} answer tree! { Answer [${count?"UseVa
     }).values[count?"total":"rows"];
 }
 try {
-    const tally = condition => run(`let source=from(ic::CURRENT_ALARM); let filtered=source |> filter(${condition}); let all=filtered |> group_by({}); all |> project({n:count()})`)[0].n;
-    assert.equal(tally("is_some(source.main_device_id)") + tally("is_none(source.main_device_id)"), run("let source=from(ic::CURRENT_ALARM); let all=source |> group_by({}); all |> project({n:count()})")[0].n);
+    const tally = condition => run(`let source=from(ic::CurrentAlarm::SOURCE); let filtered=source |> filter(${condition}); let all=filtered |> group_by({}); all |> project({n:count()})`)[0].n;
+    assert.equal(tally("is_some(source.main_device_id)") + tally("is_none(source.main_device_id)"), run("let source=from(ic::CurrentAlarm::SOURCE); let all=source |> group_by({}); all |> project({n:count()})")[0].n);
     const rankedLookup = `
         let limited = r |> ${order} |> top(5);
         let named = limited |> lookup_identity(limited.id, limited.kind, "device_name");

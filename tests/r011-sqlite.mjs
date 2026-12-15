@@ -14,8 +14,8 @@ try {
 data ctx = context! { now: Context::Now };
 data cutoff = to_datetime_utc(ctx.now);
 data rows = query_remote! {
-    let k = from(ic::SERVER_KPI);
-    let s = from(ic::SERVER_DEVICE);
+    let k = from(ic::ServerKpi::SOURCE);
+    let s = from(ic::ServerDevice::SOURCE);
     let linked = k |> filter(k.server_kpi_ts_raw < cutoff)
         |> connect(deny_none(ic::SERVER_KPI_OF_SERVER), k, s);
     let raw = linked |> project({id:s.id, name:s.name, ts:k.server_kpi_ts_raw, power:k.system_power});
@@ -24,8 +24,8 @@ data rows = query_remote! {
     matching |> order_by(desc(matching.power), asc(matching.id)) |> truncate(110)
 };
 data distribution = query_remote! {
-    let k = from(ic::SERVER_KPI);
-    let s = from(ic::SERVER_DEVICE);
+    let k = from(ic::ServerKpi::SOURCE);
+    let s = from(ic::ServerDevice::SOURCE);
     let linked = k |> filter(k.server_kpi_ts_raw < cutoff)
         |> filter((k.system_power > ic::Watts(800.0)) |> unwrap_or(False))
         |> connect(deny_none(ic::SERVER_KPI_OF_SERVER), k, s);

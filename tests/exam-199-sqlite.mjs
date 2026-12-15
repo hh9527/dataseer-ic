@@ -40,11 +40,11 @@ const subjects = inventory("WHERE classification IN ('ne.category.pon.onu','ne.c
 try {
     console.log('Anchor',anchor);
     const tenantCounts = `
-        let t=from(ic::TENANT);
+        let t=from(ic::Tenant::SOURCE);
         let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
         let g=j |> group_by(t);
         let counts=g |> project({tid:t.tenant_id,n:count()});
-        let a=from(ic::TENANT);
+        let a=from(ic::Tenant::SOURCE);
         let allrows=a |> project({id:a.tenant_id,name:a.tenant_name});
         let joined=allrows |> connect(allow_none(counts));
         let o=joined |> project({id:joined.id,name:joined.name,n:joined.n |> unwrap_or(0)});
@@ -58,7 +58,7 @@ try {
     verify('managed devices by tenant',devices+tenantCounts,tenantSql(subjects));
     assert.ok(tenants.some(t=>t.n===0),'D5-021 requires an empty tenant');
     verify('D2-019', devices+`
-        let t=from(ic::TENANT);
+        let t=from(ic::Tenant::SOURCE);
         let alarm=d |> filter(deny_none(d.unified_status == ic::DeviceStatus::Alarm));
         let j=alarm |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
         let g=j |> group_by(t);
@@ -68,7 +68,7 @@ try {
         SELECT t.REL_TENANT_ID AS id,t.TENANT_NAME AS name FROM V_TENANT t
         WHERE EXISTS(SELECT 1 FROM d WHERE d.tenantId=t.REL_TENANT_ID AND d.unifiedStatus=2) ORDER BY 1`);
     const ranked = devices+`
-        let s=from(ic::SITE);
+        let s=from(ic::Site::SOURCE);
         let f=d |> filter(deny_none(d.unified_status == ic::DeviceStatus::Offline));
         let j=f |> connect(deny_none(ic::DEVICE_BELONGS_TO_SITE),d,s);
         let g=j |> group_by(s);
@@ -80,8 +80,8 @@ try {
     verify('D2-022',ranked+' |> top(5)',sites+' LIMIT 5');
     verify('D3-014',ranked+' |> nth(2)',sites+' LIMIT 1 OFFSET 1');
     verify('D5-032',`
-        let l=from(ic::PHYSICAL_LINK);
-        let s=from(ic::SITE);
+        let l=from(ic::PhysicalLink::SOURCE);
+        let s=from(ic::Site::SOURCE);
         let j=l |> filter(deny_none(l.physical_link_status in [ic::PhysicalLinkStatus::Fault,ic::PhysicalLinkStatus::Offline]))
             |> connect(deny_none(ic::PHYSICAL_LINK_ENDPOINT_SITE),l,s);
         let g=j |> group_by(s);
@@ -95,9 +95,9 @@ try {
         JOIN d ON d.id IN (l.aNeResId,l.zNeResId) JOIN V_SITE s ON s.SITE_ID=d.projectId
         WHERE l.linkStatus IN (2,3,4) GROUP BY s.SITE_ID ORDER BY 1`);
     verify('D2-006',`
-        let s=from(ic::SERVER_DEVICE);
-        let t=from(ic::SITE);
-        let a=from(ic::CURRENT_ALARM);
+        let s=from(ic::ServerDevice::SOURCE);
+        let t=from(ic::Site::SOURCE);
+        let a=from(ic::CurrentAlarm::SOURCE);
         let j=a |> filter(deny_none(a.alarm_severity == ic::AlarmSeverity::Major &&
             a.alarm_occur_utc_raw >= ctx.now - 604800000 && a.alarm_occur_utc_raw < ctx.now))
             |> connect(deny_none(ic::ALARM_MAIN_SERVER_DEVICE),a,s)
@@ -114,8 +114,8 @@ try {
         GROUP BY d.id
         ORDER BY d.id`,[now-604800000,now]);
     verify('D3-007',`
-        let k=from(ic::NETWORK_DEVICE_KPI);
-        let d=from(ic::NETWORK_DEVICE);
+        let k=from(ic::NetworkDeviceKpi::SOURCE);
+        let d=from(ic::NetworkDevice::SOURCE);
         let rows=k |> filter(k.device_kpi_ts_raw >= to_datetime_utc(ctx.now-604800000) && k.device_kpi_ts_raw < to_datetime_utc(ctx.now))
             |> connect(allow_none(ic::NETWORK_DEVICE_KPI_BELONGS_TO_NETWORK_DEVICE),k,d);
         let g=rows |> group_by(k);
@@ -129,8 +129,8 @@ try {
         WHERE m.cpu>(SELECT avg(cpu) FROM means) ORDER BY m.cpu DESC,m.resId LIMIT 100`,
         [new Date(now-604800000).toISOString(),anchor]);
     verify('D1-024',`
-        let k=from(ic::NETWORK_DEVICE_KPI);
-        let d=from(ic::NETWORK_DEVICE);
+        let k=from(ic::NetworkDeviceKpi::SOURCE);
+        let d=from(ic::NetworkDevice::SOURCE);
         let j=k |> connect(deny_none(ic::NETWORK_DEVICE_KPI_BELONGS_TO_NETWORK_DEVICE),k,d)
             |> filter(k.device_kpi_ts_raw >= to_datetime_utc(ctx.now-86400000) && k.device_kpi_ts_raw < to_datetime_utc(ctx.now))
             |> filter(is_some(k.device_cpu_sample));

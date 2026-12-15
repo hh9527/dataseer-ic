@@ -59,8 +59,8 @@ try {
     const integration = await createIntegration({ model, database: path });
     try {
         const source = `data rows=query_remote! {
-            let l=from(ic::PHYSICAL_LINK);
-            let s=from(ic::SITE);
+            let l=from(ic::PhysicalLink::SOURCE);
+            let s=from(ic::Site::SOURCE);
             let j=l
                 |> filter(deny_none(l.physical_link_status in [ic::PhysicalLinkStatus::Fault,ic::PhysicalLinkStatus::Offline]))
                 |> connect(deny_none(ic::PHYSICAL_LINK_ENDPOINT_SITE),l,s);
@@ -73,14 +73,14 @@ try {
             model:integration.executor, contextContractId:integration.options.contextContractId
         }).values.rows;
         const alarmSites=source.replace('PHYSICAL_LINK_ENDPOINT_SITE','ALARM_MAIN_DEVICE_SITE')
-            .replace('PHYSICAL_LINK','CURRENT_ALARM').replace('physical_link_id','alarm_csn')
+            .replace('PhysicalLink::SOURCE','CurrentAlarm::SOURCE').replace('physical_link_id','alarm_csn')
             .replace(/.*filter\(deny_none.*\n/,'');
         assert.deepEqual(run(alarmSites).map(r=>[r.id,r.n]),[['a',2],['b',1],['c',2]]);
 
         assert.deepEqual(run(source), [
             {id:'a',name:'同名',n:3}, {id:'b',name:'同名',n:2}, {id:'c',name:'其他',n:1}
         ]);
-        const direct=source.replace('let s=', 'let d=from(ic::NETWORK_DEVICE); let s=')
+        const direct=source.replace('let s=', 'let d=from(ic::NetworkDevice::SOURCE); let s=')
             .replace('connect(deny_none(ic::PHYSICAL_LINK_ENDPOINT_SITE),l,s)',
                 'connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_DEVICE),l,d) |> connect(deny_none(ic::NETWORK_DEVICE_LOCATED_AT_SITE),d,s)');
         assert.deepEqual(run(direct), [{id:'a',name:'同名',n:3}]);
@@ -88,9 +88,10 @@ try {
             // All links share one label, including links with different identities.
             const labels=run(query.replace('count_distinct(l.physical_link_id)','count_distinct(l.physical_link_name)'));
             assert.deepEqual(labels.map(row=>row.n),query===direct?[1]:[1,1,1]);
-            for(const unsafe of ['count()','count_distinct(l.physical_link_id),m:count()']){
-                assert.throws(()=>compile(query.replace('count_distinct(l.physical_link_id)',unsafe)), /展开|multiply|multiplying/);
-            }
+            const rows=run(query.replace('count_distinct(l.physical_link_id)','count()'));
+            assert.deepEqual(rows.map(row=>row.n),query===direct?[4]:[5,2,2]);
+            const mixed=run(query.replace('n:count_distinct(l.physical_link_id)','n:count_distinct(l.physical_link_id),m:count()'));
+            assert.deepEqual(mixed.map(row=>row.m),rows.map(row=>row.n));
         }
         // Alignment reads the published device attributes. Complete only the
         // isolated fixture tables using the versioned physical column names.
@@ -105,8 +106,8 @@ try {
         }
         const alarmCount = (body, deviceKeys='kind:d.resource_kind, key:d.device_id') => run(`
           data rows=query_remote! {
-            let a=from(ic::CURRENT_ALARM);
-            let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);
+            let a=from(ic::CurrentAlarm::SOURCE);
+            let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
             let devices=d |> project({${deviceKeys}});
             ${body}
             matched |> group_by({}) |> project({n:count()})
@@ -131,7 +132,7 @@ try {
         }
         assert.equal(alarmCount('let matched=a |> connect(allow_none(devices));'),6);
         assert.equal(alarmCount('let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,d.resource_kind != ic::ResourceKind::Storage));'),2);
-        const atSite=`let site=from(ic::SITE);
+        const atSite=`let site=from(ic::Site::SOURCE);
             let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,
                 exists(ic::DEVICE_BELONGS_TO_SITE,d,site,deny_none(site.site_name=="同名"))));`;
         assert.equal(alarmCount(atSite),2);
@@ -150,18 +151,21 @@ try {
         const totals = run(perDevice);
         assert.equal(totals.find(row=>row.id==='n1').n,2);
         assert.equal(totals.find(row=>row.id==='n2').n,0);
-        assert.throws(()=>compile(perDevice.replace('group_by(d)','group_by(d.resource_kind)')
-            .replace('id:g.device_id','id:g.resource_kind')),/展开/);
-        assert.throws(()=>compile(perDevice.replace('count(event.alarm_csn)','count()')),/展开|multiply/);
+        const byKind=run(perDevice.replace('group_by(d)','group_by(d.resource_kind)')
+            .replace('id:g.device_id','id:g.resource_kind'));
+        assert.equal(byKind.reduce((sum,row)=>sum+row.n,0),totals.reduce((sum,row)=>sum+row.n,0));
+        const allRows=run(perDevice.replace('count(event.alarm_csn)','count()'));
+        assert.equal(allRows.find(row=>row.id==='n1').n,2);
+        assert.equal(allRows.find(row=>row.id==='n2').n,1);
         const reversed = perDevice.replace(/let d=from_union!.*\n.*as!\(event\);/,
-            `let a=from(ic::CURRENT_ALARM);
+            `let a=from(ic::CurrentAlarm::SOURCE);
             let joined=a |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(d);`)
             .replace('count(event.alarm_csn)','count()');
         assert.deepEqual(run(reversed),totals.filter(row=>row.n>0));
         const events = (body, key='a.alarm_csn') => run(`
           data rows=query_remote! {
-            let a=from(ic::CURRENT_ALARM);
-            let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);
+            let a=from(ic::CurrentAlarm::SOURCE);
+            let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
             ${body}
             let rows=matched |> project({csn:${key}});
             rows |> order_by(asc(rows.csn)) |> top(20)
@@ -172,7 +176,7 @@ try {
                 assert.deepEqual(events(`${input} let matched=x |> ${op};`),[1,2,7]);
             }
             const joined=`let j=a |> connect(deny_none(ic::ALARM_MAIN_NETWORK_DEVICE)).as!(b);
-                let x=j${stage}; let alarms=from(ic::CURRENT_ALARM); let network=from(ic::NETWORK_DEVICE);`;
+                let x=j${stage}; let alarms=from(ic::CurrentAlarm::SOURCE); let network=from(ic::NetworkDevice::SOURCE);`;
             for(const target of ['alarms','d','network']){
                 assert.deepEqual(events(`${joined} let matched=x |> filter(exists(${target}));`),[1,7]);
             }
@@ -201,7 +205,7 @@ try {
           UPDATE EntNetworkElementView SET tenantId='t' WHERE id='n1';
           UPDATE EntNetworkElementView SET neOsVersion='V' WHERE id='n2';`);
         const nested=`data rows=query_remote! {
-          let l=from(ic::PHYSICAL_LINK); let d=from(ic::NETWORK_DEVICE); let t=from(ic::TENANT);
+          let l=from(ic::PhysicalLink::SOURCE); let d=from(ic::NetworkDevice::SOURCE); let t=from(ic::Tenant::SOURCE);
           let hits=l |> filter(exists(ic::PHYSICAL_LINK_ATTACHED_DEVICE,l,d,
             deny_none(d.ne_os_version=="V") && exists(ic::NETWORK_DEVICE_BELONGS_TO_TENANT,d,t,deny_none(t.tenant_name=="target"))));
           let g=hits |> group_by({}); g |> project({n:count()})
@@ -209,7 +213,7 @@ try {
         assert.deepEqual(run(nested),[{n:0}]);
         db.exec("UPDATE EntNetworkElementView SET tenantId='t' WHERE id='n2'");
         assert.deepEqual(run(nested),[{n:3}]);
-        const byIdentity=`data rows=query_remote! {let d=from(ic::NETWORK_DEVICE); let g=d |> group_by({owner:d}); let r=g |> project({id:g.owner,n:count()}); r |> order_by(asc(r.id)) |> top(10)};answer tree! {Answer [Table(data=rows)]};`;
+        const byIdentity=`data rows=query_remote! {let d=from(ic::NetworkDevice::SOURCE); let g=d |> group_by({owner:d}); let r=g |> project({id:g.owner,n:count()}); r |> order_by(asc(r.id)) |> top(10)};answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(byIdentity),run(byIdentity.replace("id:g.owner","id:g.owner.id")));
         const graph={datasets:{physical_link:{},current_alarm:{}},relations:{},types:{},tools:{},items:[],
             abstractDatasetUnions:integration.checker.abstractDatasetUnions};
@@ -227,8 +231,8 @@ try {
         assert.match(info,/connect\(deny_none\(ic::DEVICE_ATTACHED_LINK\)/);
         const endpoints=`data rows=query_remote! {
             let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
-            let l=from(ic::PHYSICAL_LINK);
-            let n=from(ic::NETWORK_DEVICE);
+            let l=from(ic::PhysicalLink::SOURCE);
+            let n=from(ic::NetworkDevice::SOURCE);
             let hits=d |> filter(exists(ic::DEVICE_ATTACHED_LINK,d,l,
                 exists(ic::PHYSICAL_LINK_ATTACHED_DEVICE,l,n,deny_none(n.ne_os_version=="V"))));
             let rows=hits |> project({id:d.device_id});
@@ -244,7 +248,7 @@ try {
             .replace('ic::DEVICE_ATTACHED_LINK),d,l)','ic::DEVICE_ATTACHED_LINK)).as!(d)');
         assert.deepEqual(run(inferred),run(groupedLinks));
         const chain=inferred.replace(/let l=from[^;]+;\s*let n=from[^;]+;\s*let hits=l/,
-            `let hits=from(ic::NETWORK_DEVICE).as!(local)
+            `let hits=from(ic::NetworkDevice::SOURCE).as!(local)
                 |> filter(deny_none(local.ne_os_version=="V"))
                 |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(l)`);
         assert.deepEqual(run(chain).map(row=>row.id),['n1','n2','pon']);
@@ -259,8 +263,7 @@ try {
             result |> order_by(asc(result.id)) |> top(100)
         };answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(across).map(row=>row.id),['fc','n1','n2','pon','sv']);
-        assert.throws(()=>compile(across.replace('id:grouped.device_id','id:grouped.device_id,n:count()')),
-            /无法证明 count 的输入粒度/);
+        const peerRows=run(across.replace('id:grouped.device_id','id:grouped.device_id,n:count()'));
         db.exec("UPDATE EntNetworkElementView SET name='local' WHERE id='n1'");
         const byName=across.replace('src.resource_kind==ic::ResourceKind::NetworkDevice',
             'contains(src.name,"loc")');
@@ -270,14 +273,15 @@ try {
              let grouped=pairs |> group_by({device_id:pairs.id,kind:pairs.kind});`)
             .replace('id:grouped.device_id','id:grouped.device_id,kind:grouped.kind,n:count_distinct(pairs.link_id)')
             .replace('asc(result.id)','asc(result.kind),asc(result.id)');
+        assert.deepEqual(peerRows,run(details.replace('count_distinct(pairs.link_id)','count()')).map(({id,n})=>({id,n})).sort((a,b)=>a.id.localeCompare(b.id)));
         const endpointCounts=run(details);
         assert.deepEqual(endpointCounts.map(row=>row.id).sort(),run(across).map(row=>row.id));
         assert.ok(endpointCounts.every(row=>row.n>0));
         assert.deepEqual(run(across.replace('grouped.device_id','grouped.peer.device_id')),run(across));
         assert.throws(()=>compile(across.replace('grouped.device_id','grouped.src.device_id')),/grouped identity/);
         const siteFilter=`data rows=query_remote! {
-            let d=from(ic::NETWORK_DEVICE);
-            let s=from(ic::SITE);
+            let d=from(ic::NetworkDevice::SOURCE);
+            let s=from(ic::Site::SOURCE);
             let matched=d |> filter(exists(ic::DEVICE_BELONGS_TO_SITE,d,s,deny_none(s.site_name=="同名")));
             let linked=matched |> connect(deny_none(ic::DEVICE_BELONGS_TO_SITE),d,s);
             let result=linked |> project({id:s.site_id});
@@ -285,8 +289,8 @@ try {
         };answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(siteFilter),[{id:'a'},{id:'a'}]);
         const projectedSite=`data rows=query_remote! {
-            let devices=from(ic::NETWORK_DEVICE).as!(d) |> project({id:d.id});
-            let sites=from(ic::SITE).as!(s) |> filter(deny_none(s.site_name=="同名")) |> project({sid:s.site_id});
+            let devices=from(ic::NetworkDevice::SOURCE).as!(d) |> project({id:d.id});
+            let sites=from(ic::Site::SOURCE).as!(s) |> filter(deny_none(s.site_name=="同名")) |> project({sid:s.site_id});
             let result=devices |> filter(exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE,sites));
             result |> order_by(asc(result.id)) |> top(100)
         };answer tree! {Answer [Table(data=rows)]};`;
@@ -304,13 +308,13 @@ try {
         assert.equal(ids.filter(id=>id==='spl').length,1);
         const managed=expanded.replace('DeviceBase::ALL','DeviceBase::MANAGED');
         assert.deepEqual(run(managed).map(row=>row.id),ids.filter(id=>id!=='spl'));
-        assert.deepEqual(run(expanded.replace('ic::DeviceBase::ALL','[ic::PON_OLT,ic::PON_ONU]')).map(row=>row.id),
+        assert.deepEqual(run(expanded.replace('ic::DeviceBase::ALL','[ic::PonDevice::OLT,ic::PonDevice::ONU]')).map(row=>row.id),
             ids.filter(id=>id==='pon'||id==='onu'));
-        const classes=expanded.replace('ic::DeviceBase::ALL','[ic::PON_DEVICE]').replace('id:d.device_id','id:d.device_id,kind:d.resource_class');
+        const classes=expanded.replace('ic::DeviceBase::ALL','[ic::PonDevice::SOURCE]').replace('id:d.device_id','id:d.device_id,kind:d.resource_class');
         assert.deepEqual(Object.fromEntries(run(classes).map(row=>[row.id,row.kind.tag])),{pon:'PonOlt',onu:'PonOnu',spl:'PonSplitter'});
         assert.throws(()=>compile(expanded.replace('deny_none','allow_none')), /requires deny_none/);
         const branches=`data rows=query_remote! {
-            let l=from(ic::PHYSICAL_LINK);
+            let l=from(ic::PhysicalLink::SOURCE);
             let a=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_DEVICE)).as!(network);
             let b=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_SERVER)).as!(server);
             let devices=union_all!(ic::DeviceBase,[a,b]);
@@ -321,13 +325,15 @@ try {
         const unique=branches.replace('let rows=devices |> project({id:devices.device_id});',
             'let groups=devices |> group_by({id:devices.device_id}); let rows=groups |> project({id:groups.id});');
         assert.deepEqual(run(unique).map(row=>row.id),['n1','n2','sv','unknown']);
-        assert.throws(()=>compile(unique.replace('id:groups.id','id:groups.id,n:count()')),/展开|multiply|multiplying/);
+        const frequencies=run(unique.replace('id:groups.id','id:groups.id,n:count()'));
+        const branchRows=run(branches);
+        for(const {id,n} of frequencies) assert.equal(n,branchRows.filter(row=>row.id===id).length);
         assert.throws(()=>compile(branches.replace('[a,b]','[l,b]')),error=>
-            /ic::PHYSICAL_LINK cannot align/.test(error.message)&&!error.message.includes('cast_as'));
+            /ic::PhysicalLink::SOURCE cannot align/.test(error.message)&&!error.message.includes('cast_as'));
         const match='exists(ic::DEVICE_ATTACHED_LINK,d,l,deny_none(l.physical_link_status == ic::PhysicalLinkStatus::Fault))';
         const count=(step,root='d')=>run(`data rows=query_remote! {
             let d=from_union!(ic::DeviceBase,ic::DeviceBase::MANAGED);
-            let l=from(ic::PHYSICAL_LINK);
+            let l=from(ic::PhysicalLink::SOURCE);
             let selected=${root} |> ${step};
             let g=selected |> group_by({});
             g |> project({n:count()})
@@ -388,8 +394,8 @@ try {
             let o=d |> project({id:d.device_id,fans:count(d.fans),psu:count(d.power_supplies)});
             o |> order_by(asc(o.id)) |> top(10)
         };answer tree! {Answer [Table(data=rows)]};`;
-        const directComponents=components(`let d=from_union!(${constraints},[ic::SERVER_DEVICE,ic::STORAGE_DEVICE]);`);
-        const combined=components(`let a=from(ic::SERVER_DEVICE);let b=from(ic::STORAGE_DEVICE);
+        const directComponents=components(`let d=from_union!(${constraints},[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE]);`);
+        const combined=components(`let a=from(ic::ServerDevice::SOURCE);let b=from(ic::StorageDevice::SOURCE);
             let d=union_all!(${constraints},[a,b]);`);
         for(const query of [directComponents,combined]){
             assert.deepEqual(run(query),[{id:'disk',fans:1,psu:0},{id:'sv',fans:2,psu:3}]);
@@ -400,7 +406,7 @@ try {
         }
         const optional=constraints.replaceAll('+ ic::','+ ?ic::');
         for(const query of [directComponents,combined]){
-            const mixed=query.replace(constraints,optional).replace('ic::SERVER_DEVICE','ic::NETWORK_DEVICE');
+            const mixed=query.replace(constraints,optional).replace('ic::ServerDevice::SOURCE','ic::NetworkDevice::SOURCE');
             assert.deepEqual(run(mixed),[
                 {id:'disk',fans:1,psu:0}, {id:'n1',fans:1,psu:1},
                 {id:'n2',fans:0,psu:0}, {id:'unknown',fans:0,psu:0}
@@ -410,22 +416,22 @@ try {
             assert.equal(rows.type.inner.fields.psu.kind,'option');
             assert.equal(rows.type.inner.fields.fans.name,'Int');
         }
-        const partial=directComponents.replace('ic::STORAGE_DEVICE','ic::FC_SWITCH');
+        const partial=directComponents.replace('ic::StorageDevice::SOURCE','ic::FcSwitch::SOURCE');
         assert.deepEqual(run(partial),[{id:'sv',fans:2,psu:3}]);
-        assert.throws(()=>compile(partial.replace('ic::SERVER_DEVICE','ic::PON_DEVICE')),/候选列表.*ic::WithFan.*ic::WithPower/);
-        const strict=combined.replace('ic::STORAGE_DEVICE','ic::FC_SWITCH');
-        assert.throws(()=>compile(strict),/ic::FC_SWITCH.*ic::WithFan.*ic::WithPower/);
-        assert.throws(()=>compile(strict.replace('ic::WithPower','?ic::WithPower')),/ic::FC_SWITCH.*ic::WithFan/);
+        assert.throws(()=>compile(partial.replace('ic::ServerDevice::SOURCE','ic::PonDevice::SOURCE')),/候选列表.*ic::WithFan.*ic::WithPower/);
+        const strict=combined.replace('ic::StorageDevice::SOURCE','ic::FcSwitch::SOURCE');
+        assert.throws(()=>compile(strict),/ic::FcSwitch::SOURCE.*ic::WithFan.*ic::WithPower/);
+        assert.throws(()=>compile(strict.replace('ic::WithPower','?ic::WithPower')),/ic::FcSwitch::SOURCE.*ic::WithFan/);
         const symbols=new Map(Object.values(integration.checker.datasets).map(d=>[d.id,d.symbol]));
         for(const scope of ['ALL','MANAGED']){
-            const query=directComponents.replace('[ic::SERVER_DEVICE,ic::STORAGE_DEVICE]','ic::DeviceBase::'+scope);
+            const query=directComponents.replace('[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE]','ic::DeviceBase::'+scope);
             const scopeName='ic::DeviceBase::'+scope;
             const members=graph.abstractDatasetUnions.get(scopeName).datasets.map(id=>symbols.get(id));
             const expanded=query.replace(scopeName,'['+members.join(',')+']');
             for(const target of [constraints,optional,constraints.replace('ic::WithPower','?ic::WithPower')]){
                 assert.deepEqual(run(expanded.replace(constraints,target)),run(query.replace(constraints,target)));
             }
-            assert.deepEqual(run(query),run(directComponents.replace('[ic::SERVER_DEVICE,','[ic::NETWORK_DEVICE,ic::SERVER_DEVICE,')));
+            assert.deepEqual(run(query),run(directComponents.replace('[ic::ServerDevice::SOURCE,','[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE,')));
             const all=run(query.replace(constraints,optional));
             assert.equal(all.length,scope==='ALL'?10:9);
             assert.deepEqual(all.filter(row=>row.psu!==null),run(query));
@@ -438,4 +444,4 @@ try {
     db.close();
     rmSync(directory,{recursive:true,force:true});
 }
-console.log('Link-site grouped distinct source identities and fan-out guards passed');
+console.log('Link-site joined row counts and distinct source identities passed');

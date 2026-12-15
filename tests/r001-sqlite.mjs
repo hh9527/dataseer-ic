@@ -11,12 +11,12 @@ const integration = await createIntegration({model, database:path});
 try {
     const source = `
 data devices = query_remote! {
-    let server = from(ic::SERVER_DEVICE);
-    let storage = from(ic::STORAGE_DEVICE);
-    let sd = from(ic::SERVER_DISK);
-    let hd = from(ic::STORAGE_DISK);
-    let sa = from(ic::SITE);
-    let sb = from(ic::SITE);
+    let server = from(ic::ServerDevice::SOURCE);
+    let storage = from(ic::StorageDevice::SOURCE);
+    let sd = from(ic::ServerDisk::SOURCE);
+    let hd = from(ic::StorageDisk::SOURCE);
+    let sa = from(ic::Site::SOURCE);
+    let sb = from(ic::Site::SOURCE);
     let servers = server
         |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, sa, (sa.site_name == "江州总部") |> unwrap_or(False)))
         |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, sd, (sd.capacity < ic::DiskCapacity(1000000)) |> unwrap_or(False)));
@@ -28,9 +28,9 @@ data devices = query_remote! {
     list |> order_by(asc(list.id)) |> truncate(110)
 };
 data total = query_remote! {
-    let site = from(ic::SITE);
-    let disk = from(ic::SERVER_DISK);
-    let server = from(ic::SERVER_DEVICE);
+    let site = from(ic::Site::SOURCE);
+    let disk = from(ic::ServerDisk::SOURCE);
+    let server = from(ic::ServerDevice::SOURCE);
     let matching = server
         |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False)))
         |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk,
@@ -41,9 +41,9 @@ data total = query_remote! {
 data matched = map_opt(total, $.n) |> unwrap_or(0);
 data doubled = matched * 2;
 data all_small = query_remote! {
-    let site = from(ic::SITE);
-    let disk = from(ic::SERVER_DISK);
-    let server = from(ic::SERVER_DEVICE);
+    let site = from(ic::Site::SOURCE);
+    let disk = from(ic::ServerDisk::SOURCE);
+    let server = from(ic::ServerDevice::SOURCE);
     let matching = server
         |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, site, (site.site_name == "江州总部") |> unwrap_or(False)))
         |> filter(exists(ic::SERVER_DEVICE_HAS_SERVER_DISK, server, disk, (disk.capacity >= ic::DiskCapacity(0)) |> unwrap_or(False)))

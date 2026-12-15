@@ -11,9 +11,9 @@ const integration = await createIntegration({model, database:path});
 try {
     const source = `
 data network = query_remote! {
-    let nsite = from(ic::SITE);
-    let network = from(ic::NETWORK_DEVICE);
-    let slot = from(ic::NETWORK_SLOT);
+    let nsite = from(ic::Site::SOURCE);
+    let network = from(ic::NetworkDevice::SOURCE);
+    let slot = from(ic::NetworkSlot::SOURCE);
     let seen = slot
         |> filter((slot.function_type == ic::NetworkSlotFunctionType::Fan) |> unwrap_or(False))
         |> connect(deny_none(ic::NETWORK_DEVICE_HAS_NETWORK_SLOT), network, slot)
@@ -22,9 +22,9 @@ data network = query_remote! {
     seen |> order_by(asc(seen.id)) |> truncate(110)
 };
 data server = query_remote! {
-    let psite = from(ic::SITE);
-    let server = from(ic::SERVER_DEVICE);
-    let sfan = from(ic::SERVER_FAN);
+    let psite = from(ic::Site::SOURCE);
+    let server = from(ic::ServerDevice::SOURCE);
+    let sfan = from(ic::ServerFan::SOURCE);
     let seen = sfan
         |> connect(deny_none(ic::FAN_PARENT_SERVER), sfan, server)
         |> filter(exists(ic::SERVER_LOCATED_AT_SITE, server, psite, (psite.site_name == "江州总部") |> unwrap_or(False)))
@@ -32,9 +32,9 @@ data server = query_remote! {
     seen |> order_by(asc(seen.id)) |> truncate(110)
 };
 data storage = query_remote! {
-    let ssite = from(ic::SITE);
-    let storage = from(ic::STORAGE_DEVICE);
-    let tfan = from(ic::STORAGE_FAN);
+    let ssite = from(ic::Site::SOURCE);
+    let storage = from(ic::StorageDevice::SOURCE);
+    let tfan = from(ic::StorageFan::SOURCE);
     let seen = tfan
         |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN), storage, tfan)
         |> filter(exists(ic::STORAGE_DEVICE_SITE, storage, ssite, (ssite.site_name == "江州总部") |> unwrap_or(False)))

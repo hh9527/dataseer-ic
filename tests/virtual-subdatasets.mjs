@@ -62,7 +62,7 @@ try {
     `);
 
     db.exec("UPDATE PonDeviceKPI SET neContrlableRate = CASE resId WHEN 'olt' THEN 70.0 WHEN 'onu' THEN 20.0 END");
-    const rates = 'let k = from(ic::PON_DEVICE_KPI); ';
+    const rates = 'let k = from(ic::PonDeviceKpi::SOURCE); ';
     const threshold = 'ic::UnreachableRate(50.0)';
     assert.deepEqual(query(rates + 'k |> group_by({}) |> project({' +
         'n:count_if((k.ne_unreachable_rate > ' + threshold + ') |> unwrap_or(False))})', [50, false]), [{n:1}]);
@@ -70,7 +70,7 @@ try {
         ') |> unwrap_or(False)) |> group_by({}) |> project({n:count()})', [50, false]), [{n:1}]);
 
     const count = ' |> group_by({}) |> project({n:count()})';
-    const ponDates = 'let d = from(ic::PON_DEVICE); ';
+    const ponDates = 'let d = from(ic::PonDevice::SOURCE); ';
     const datePredicate = column => '(' + column + ' >= LocalDate("2026-01-01")) |> unwrap_or(False)';
     const dateProjection = ' |> project({day:d.manufacture_date}); ';
     const dateResult = ' |> order_by(asc(p.day)) |> top(5)';
@@ -81,18 +81,18 @@ try {
         '); f |> order_by(asc(f.day)) |> top(5)', ['2026-01-01', false]);
     assert.deepEqual(beforeProjection, [{day:'2026-03-01'}]);
     assert.deepEqual(afterProjection, beforeProjection);
-    const collaboration = 'let d = from(ic::COLLABORATION_DEVICE); ';
+    const collaboration = 'let d = from(ic::CollaborationDevice::SOURCE); ';
     const projectFilter = value => 'd |> filter((d.project_id == ' + value + ') |> unwrap_or(False))' + count;
     assert.deepEqual(query(collaboration + projectFilter('ic::CollaborationProjectId("project-a")'),
         ['project-a', false]), [{n:1}]);
     assert.throws(() => query(collaboration + projectFilter('"project-a"')), /Cannot compare/);
-    assert.deepEqual(query('let d = from_union!(ic::DeviceBase, [ic::COLLABORATION_DEVICE]); ' +
+    assert.deepEqual(query('let d = from_union!(ic::DeviceBase, [ic::CollaborationDevice::SOURCE]); ' +
         'let p = d |> project({id:d.device_id, cls:d.resource_class}); p |> order_by(asc(p.id)) |> top(5)'),
         [{id:'device-a', cls:'CollaborationTerminal'}, {id:'device-b', cls:null}]);
-    assert.deepEqual(query('let o = from(ic::PON_OLT); let k = from(ic::PON_DEVICE_KPI); ' +
+    assert.deepEqual(query('let o = from(ic::PonDevice::OLT); let k = from(ic::PonDeviceKpi::SOURCE); ' +
         'o |> filter(exists(ic::PON_DEVICE_HAS_KPI, o, k, True))' + count), [{n:1}]);
 
-    const kpi = 'let k = from(ic::PON_DEVICE_KPI); let o = from(ic::PON_OLT); ';
+    const kpi = 'let k = from(ic::PonDeviceKpi::SOURCE); let o = from(ic::PonDevice::OLT); ';
     assert.deepEqual(query(kpi + 'k |> filter(!exists(ic::PON_DEVICE_HAS_KPI, o, k, True))' + count), [{n:2}]);
     const counts = ' |> group_by({}) |> project({total:count(),matched:count(o.id)})';
     assert.deepEqual(query(kpi + 'k |> connect(allow_none(ic::PON_DEVICE_HAS_KPI), o, k)' + counts),
@@ -102,13 +102,20 @@ try {
     assert.throws(() => query(kpi + 'k |> connect(ic::PON_DEVICE_HAS_KPI, o, k)' + counts),
         /choose allow_none or deny_none/);
 
-    assert.deepEqual(query('let o = from(ic::PON_OLT); let g = o |> group_by({role:deny_none(o.pon_class)}); ' +
+    db.exec("INSERT INTO PonDeviceKPI (resId, ts) VALUES ('olt', '2026-12-02T00:00:00Z')");
+    const joined = kpi + 'let j = k |> connect(allow_none(ic::PON_DEVICE_HAS_KPI), o, k); ';
+    assert.deepEqual(query(joined + 'let p = j |> project({owner:o.id}); ' +
+        'p |> group_by({}) |> project({total:count(),matched:count(p.owner),' +
+        'present:count_if(is_some(p.owner)),devices:count_distinct(p.owner)})'),
+        [{total:4,matched:2,present:2,devices:1}]);
+
+    assert.deepEqual(query('let o = from(ic::PonDevice::OLT); let g = o |> group_by({role:deny_none(o.pon_class)}); ' +
         'let p = g |> project({role:g.role,n:count()}); p |> order_by(desc(p.n)) |> top(3)'),
         [{role:'Olt',n:1}]);
-    assert.deepEqual(query('let o = from(ic::PON_OLT); ' +
+    assert.deepEqual(query('let o = from(ic::PonDevice::OLT); ' +
         'o |> group_by({}) |> project({label:"OLT",n:count()})', ['OLT']),
         [{label:'OLT',n:1}]);
-    assert.deepEqual(query('let o = from(ic::PON_OLT); ' +
+    assert.deepEqual(query('let o = from(ic::PonDevice::OLT); ' +
         'o |> group_by({}) |> project({share:ratio(count(), count())})'),
         [{share:1}]);
 
@@ -119,15 +126,15 @@ try {
             (2, 'olt', 'tenant-b', 'EntPonElement'),
             (3, 'olt', 'tenant-a', 'FCSwitchDevice');
     `);
-    assert.deepEqual(query('let a = from(ic::CURRENT_ALARM); let o = from(ic::PON_OLT); ' +
+    assert.deepEqual(query('let a = from(ic::CurrentAlarm::SOURCE); let o = from(ic::PonDevice::OLT); ' +
         'a |> connect(deny_none(ic::ALARM_MAIN_PON_DEVICE), a, o)' +
         ' |> project({id:o.id}) |> order_by(asc(o.id)) |> top(10)'), [{id:'olt'}]);
 
     for (const [dataset, prefix] of [
-        ['PON_OLT', 'pon_device'], ['STORAGE_DEVICE', 'storage_device'],
-        ['FC_SWITCH', 'fc_switch'], ['NETWORK_PORT', 'network_port']
+        ['PonDevice::OLT', 'pon_device'], ['StorageDevice::SOURCE', 'storage_device'],
+        ['FcSwitch::SOURCE', 'fc_switch'], ['NetworkPort::SOURCE', 'network_port']
     ]) {
-        const declarations = 'let l = from(ic::PHYSICAL_LINK); let p = from(ic::' + dataset + '); ';
+        const declarations = 'let l = from(ic::PhysicalLink::SOURCE); let p = from(ic::' + dataset + '); ';
         const suffix = ' |> project({id:l.physical_link_id}) |> order_by(asc(l.physical_link_id)) |> top(10)';
         const a = query(declarations + 'l |> filter(exists(ic::' + prefix.toUpperCase() + '_AT_LINK_A_END, p, l, True))' + suffix);
         const z = query(declarations + 'l |> filter(exists(ic::' + prefix.toUpperCase() + '_AT_LINK_Z_END, p, l, True))' + suffix);
@@ -137,56 +144,56 @@ try {
         assert.deepEqual(both.map(row => row.id), [...new Set([...a, ...z].map(row => row.id))].sort());
     }
 
-    const pon = bridge.model.datasets['ic::PON_DEVICE'];
+    const pon = bridge.model.datasets['ic::PonDevice::SOURCE'];
     assert.deepEqual(pon.members.id.capabilities.filters, ['Eq','Ne']);
     assert.deepEqual(pon.members.pon_class.capabilities.filters, ['Eq','Ne']);
-    assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter(p.id != ic::PonElementById("olt"))' + count, ["olt"]), [{n:1}]);
-    assert.throws(() => query('let p = from(ic::PON_DEVICE); ' +
+    assert.throws(() => query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter(p.id != "olt")' + count), /Cannot compare ic::PonElementById and String/);
-    assert.throws(() => query('let p = from(ic::PON_DEVICE); ' +
+    assert.throws(() => query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter((p.pon_class == "Olt") |> unwrap_or(False))' + count), /Cannot compare ic::PonClass and String/);
-    assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter((p.pon_class != ic::PonClass::Olt) |> unwrap_or(False))' + count), [{n:1}]);
 
     db.exec("INSERT INTO EntPonElement (id, classification) VALUES ('unclassified', NULL)");
     const excluded = 'p.pon_class not_in [ic::PonClass::Olt]';
     for (const fallback of ['False', 'True']) {
-        assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
+        assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); ' +
             'p |> filter((' + excluded + ') |> unwrap_or(' + fallback + '))' + count),
             [{n: fallback === 'False' ? 1 : 2}]);
     }
-    assert.throws(() => query('let p = from(ic::PON_DEVICE); p |> filter(' + excluded + ')' + count),
+    assert.throws(() => query('let p = from(ic::PonDevice::SOURCE); p |> filter(' + excluded + ')' + count),
         /Option\(Bool\)/);
-    assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter((!(p.pon_class == ic::PonClass::Olt)) |> unwrap_or(False))' + count), [{n:1}]);
     const rowDefault = '!((p.pon_class == ic::PonClass::Olt) |> unwrap_or(False))';
-    assert.deepEqual(query('let p = from(ic::PON_DEVICE); p |> filter(' + rowDefault + ')' + count,
+    assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); p |> filter(' + rowDefault + ')' + count,
         [false]), [{n:2}]);
-    const projectedDefault = 'let a = from(ic::PON_DEVICE); ' +
+    const projectedDefault = 'let a = from(ic::PonDevice::SOURCE); ' +
         'let p = a |> project({role:a.pon_class}); ' +
         'let selected = p |> filter(!((p.role == ic::PonClass::Olt) |> unwrap_or(False))); ';
     assert.deepEqual(query(projectedDefault + 'selected |> group_by({}) |> project({n:count()})',
         ['Olt', false]), [{n:2}]);
-    assert.deepEqual(query('let p = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let p = from(ic::PonDevice::SOURCE); ' +
         'p |> filter(p.id == p.id && is_none(p.pon_class))' + count), [{n:1}]);
-    assert.deepEqual(query('let a = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let a = from(ic::PonDevice::SOURCE); ' +
         'let p = a |> project({id:a.id, role:a.pon_class}); ' +
         'let selected = p |> filter(p.id == p.id && is_some(p.role)); ' +
         'selected |> group_by({}) |> project({n:count()})'), [{n:2}]);
     db.exec("DELETE FROM EntPonElement WHERE id = 'unclassified'");
 
-    assert.deepEqual(query('let a = from(ic::PON_DEVICE); ' +
+    assert.deepEqual(query('let a = from(ic::PonDevice::SOURCE); ' +
         'let ids = a |> project({id:a.id}); ids |> count_distinct(ids.id)'), [{count:2}]);
 
-    const projectedDevices = 'let a = from(ic::PON_DEVICE); let p = a |> project({id:a.id}); ';
+    const projectedDevices = 'let a = from(ic::PonDevice::SOURCE); let p = a |> project({id:a.id}); ';
     const renamed = projectedDevices + 'let q=p |> project({again:p.id}); ';
     assert.deepEqual(query(renamed+'q |> order_by(asc(q.again)) |> top(2)'),[{again:'olt'},{again:'onu'}]);
     assert.throws(() => query(renamed+'q'), /bound <= 500/);
     assert.throws(() => query(projectedDevices + 'p'), /bound <= 500/);
     assert.throws(() => query(projectedDevices + 'p |> order_by(asc(p.id)) |> top(501)'), /1\.\.500/);
 
-    const group = 'let o = from(ic::PON_DEVICE); let g = o |> group_by({role:deny_none(o.pon_class)}); ' +
+    const group = 'let o = from(ic::PonDevice::SOURCE); let g = o |> group_by({role:deny_none(o.pon_class)}); ' +
         'let p = g |> project({role:g.role,n:count()}); ';
     assert.deepEqual(query(group + 'p |> filter(p.n >= 1) |> order_by(desc(p.n)) |> top(3)')
         .map(row => row.role).sort(), ['Olt','Onu']);
@@ -208,7 +215,7 @@ try {
     assert.deepEqual(query(group + 'let selected = p |> filter(p.n >= 1) |> distinct(); ' +
         'selected |> count_distinct(selected.role)'), [{count:2}]);
 
-    const union = 'let a = from(ic::PON_OLT); let b = from(ic::PON_ONU); let c = from(ic::PON_OLT); ' +
+    const union = 'let a = from(ic::PonDevice::OLT); let b = from(ic::PonDevice::ONU); let c = from(ic::PonDevice::OLT); ' +
         'let devices = union_all!(ic::DeviceBase, [a, b, c]); ' +
         'let merged = devices |> project({role:devices.resource_class}); ';
     const prefilter = ' |> filter(merged.role == ic::ResourceClass::PonOlt)';
@@ -246,8 +253,8 @@ try {
         await uql.close();
     }
 
-    const populations = 'let all = from(ic::PON_DEVICE).as!(a) |> project({id:a.id}); ' +
-        'let olt = from(ic::PON_OLT).as!(b) |> project({id:b.id}); ';
+    const populations = 'let all = from(ic::PonDevice::SOURCE).as!(a) |> project({id:a.id}); ' +
+        'let olt = from(ic::PonDevice::OLT).as!(b) |> project({id:b.id}); ';
     for (const [operator, id] of [['exists(olt)', 'olt'], ['!exists(olt)', 'onu']]) {
         assert.deepEqual(query(populations + 'let selected = all |> filter(' + operator +
             '); selected |> order_by(asc(selected.id)) |> top(3)'), [{id}]);
@@ -259,8 +266,8 @@ try {
         'let counted = groups |> project({id:groups.id,n:count()}); ' +
         'counted |> order_by(asc(counted.id)) |> top(3)'), [{id:'olt',n:1}]);
 
-    const groupedPopulation = 'let all = from(ic::PON_DEVICE).as!(a) |> project({id:a.id}); ' +
-        'let b = from(ic::PON_OLT); let g = b |> group_by({id:b.id}); ' +
+    const groupedPopulation = 'let all = from(ic::PonDevice::SOURCE).as!(a) |> project({id:a.id}); ' +
+        'let b = from(ic::PonDevice::OLT); let g = b |> group_by({id:b.id}); ' +
         'let counts = g |> project({olt_id:g.id,n:count()}); ';
     assert.deepEqual(query(groupedPopulation +
         'let joined = all |> connect(allow_none(counts)); joined |> order_by(asc(joined.id)) |> top(3)'),
@@ -268,13 +275,13 @@ try {
     assert.deepEqual(query(populations +
         'let joined = all |> connect(allow_none(olt)); joined |> order_by(asc(joined.id)) |> top(3)'),
         [{id:'olt'},{id:'onu'}]);
-    assert.deepEqual(query('let a = from(ic::PON_DEVICE); a |> group_by({}) |> project({n:count_if(a.id == a.id)})'),
+    assert.deepEqual(query('let a = from(ic::PonDevice::SOURCE); a |> group_by({}) |> project({n:count_if(a.id == a.id)})'),
         [{n:2}]);
 
     const info = infoContracts(bridge.model, [{id:'olt',kind:'Dataset',dataset:'pon_olt_role'}]).olt;
     assert.ok(info.members.some(member => member.symbol === 'pon_class'));
     assert.ok(info.inheritedRelations.some(relation =>
-        relation.from === 'ic::PON_OLT' && relation.symbol === 'ic::PON_DEVICE_HAS_KPI'));
+        relation.from === 'ic::PonDevice::OLT' && relation.symbol === 'ic::PON_DEVICE_HAS_KPI'));
     console.log('Virtual subset members, dimensions and relation cardinality, and four A/Z alternatives passed');
 } finally {
     db.close();

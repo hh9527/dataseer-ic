@@ -12,8 +12,8 @@ try {
     const source = `
 data devices = query_remote! {
     let device = from_union!(ic::DeviceBase, ic::DeviceBase::ALL);
-    let site = from(ic::SITE);
-    let tenant = from(ic::TENANT);
+    let site = from(ic::Site::SOURCE);
+    let tenant = from(ic::Tenant::SOURCE);
     let rows = device |> filter((device.sn == "1111111111112") |> unwrap_or(False))
         |> connect(allow_none(ic::DEVICE_BELONGS_TO_SITE), device, site)
         |> connect(allow_none(ic::DEVICE_BELONGS_TO_TENANT), device, tenant)
@@ -21,9 +21,9 @@ data devices = query_remote! {
     rows |> order_by(asc(rows.name), asc(rows.ip)) |> truncate(110)
 };
 data collaboration = query_remote! {
-    let device = from_union!(ic::DeviceBase, [ic::COLLABORATION_DEVICE]);
-    let site = from(ic::SITE);
-    let tenant = from(ic::TENANT);
+    let device = from_union!(ic::DeviceBase, [ic::CollaborationDevice::SOURCE]);
+    let site = from(ic::Site::SOURCE);
+    let tenant = from(ic::Tenant::SOURCE);
     let rows = device
         |> connect(allow_none(ic::DEVICE_BELONGS_TO_SITE), device, site)
         |> connect(allow_none(ic::DEVICE_BELONGS_TO_TENANT), device, tenant)

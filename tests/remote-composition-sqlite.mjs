@@ -45,11 +45,11 @@ try {
     try {
         const switches = `
 data switches = query_remote! {
-    let alarms = from(ic::CURRENT_ALARM).as!(alarm) |> connect(deny_none(ic::ALARM_MAIN_NETWORK_DEVICE)).as!(device);
+    let alarms = from(ic::CurrentAlarm::SOURCE).as!(alarm) |> connect(deny_none(ic::ALARM_MAIN_NETWORK_DEVICE)).as!(device);
     let active = alarms |> filter((alarm.alarm_cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False));
     let grouped = active |> group_by({identity:device.id});
     let counts = grouped |> project({count_id:grouped.identity, alarm_count:count()});
-    let d = from(ic::NETWORK_DEVICE);
+    let d = from(ic::NetworkDevice::SOURCE);
     let devices = d |> project({device_id:d.id, device_name:d.device_name});
     let joined = devices |> connect(allow_none(counts));
     let rows = joined |> project({id:joined.device_id, name:joined.device_name, n:joined.alarm_count |> unwrap_or(0)});
@@ -57,20 +57,20 @@ data switches = query_remote! {
 };`;
         const fans = `
 data fans = query_remote! {
-    let samples = from(ic::SERVER_KPI).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
+    let samples = from(ic::ServerKpi::SOURCE).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
     let readings = samples |> project({reading_id:server.id, ts:k.server_kpi_ts_raw, mem:k.server_memory_sample});
     let latest = readings |> top_per({device:readings.reading_id}, desc(readings.ts), 1);
     let hot = latest |> filter((latest.mem > ic::MemoryUtilization(80.0)) |> unwrap_or(False));
-    let fans = from(ic::SERVER_FAN).as!(fan) |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(owner);
+    let fans = from(ic::ServerFan::SOURCE).as!(fan) |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(owner);
     let listings = fans |> project({owner_id:owner.id, fan_name:fan.server_fan_name});
     let selected = listings |> filter(exists(hot));
     selected |> order_by(asc(selected.fan_name)) |> top(110)
 };`;
         const alarmNames = `
 data alarm_names = query_remote! {
-    let a = from(ic::CURRENT_ALARM);
-    let sw = from(ic::NETWORK_DEVICE);
-    let sv = from(ic::SERVER_DEVICE);
+    let a = from(ic::CurrentAlarm::SOURCE);
+    let sw = from(ic::NetworkDevice::SOURCE);
+    let sv = from(ic::ServerDevice::SOURCE);
     let linked = a
         |> connect(allow_none(ic::ALARM_MAIN_NETWORK_DEVICE), a, sw)
         |> connect(allow_none(ic::ALARM_MAIN_SERVER_DEVICE), a, sv);
@@ -85,27 +85,27 @@ data alarm_names = query_remote! {
         const run = (body, figure = 'Table(data=r)', params = '') => resolve(check(
             params + 'data r=query_remote! {' + body + '};answer tree! {Answer [' + figure + ']};',
             integration.checker, options), {}, {contextContractId: options.contextContractId, model: integration.executor});
-        const completion=`let a=from(ic::CURRENT_ALARM);
+        const completion=`let a=from(ic::CurrentAlarm::SOURCE);
             let grouped=a |> group_by({level:deny_none(a.alarm_severity)});
             let totals=grouped |> project({level:grouped.level,n:count()}) |> include_empty();
             totals |> order_by(asc(totals.level))`;
         assert.deepEqual(run(completion).values.r.map(row=>row.n),[0,0,0,0]);
         const retained=run(completion.replace('deny_none','allow_none')).values.r;
         assert.deepEqual(retained.map(row=>row.n).sort(),[0,0,0,0,5]);
-        const filteredUnion=`let net=from(ic::NETWORK_DEVICE).as!(n) |> filter(n.device_name == "同名交换机");
-            let servers=from(ic::SERVER_DEVICE).as!(s) |> filter(s.name == "server-2");
+        const filteredUnion=`let net=from(ic::NetworkDevice::SOURCE).as!(n) |> filter(n.device_name == "同名交换机");
+            let servers=from(ic::ServerDevice::SOURCE).as!(s) |> filter(s.name == "server-2");
             let devices=union_all!(ic::DeviceBase,[net,servers]);
             let joined=devices |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(a);
             let events=joined |> project({id:a.alarm_csn});
             events |> order_by(asc(events.id)) |> truncate(10)`;
         assert.deepEqual(run(filteredUnion).values.r.map(row=>row.id),[1,2,3]);
-        const population=`let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);
+        const population=`let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
             let selected=d |> filter(deny_none(d.resource_class == ic::ResourceClass::NetworkSwitch));
             let facts=selected |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(a);
             facts |> group_by({}) |> project({n:count()})`;
         assert.deepEqual(run(population).values.r,[{n:3}]);
         assert.deepEqual(run(population.replace('selected |> connect','d |> connect')).values.r,[{n:4}]);
-        const preferred=`let a=from(ic::CURRENT_ALARM); let d=from(ic::NETWORK_DEVICE);
+        const preferred=`let a=from(ic::CurrentAlarm::SOURCE); let d=from(ic::NetworkDevice::SOURCE);
             let matches=a |> filter(exists(ic::ALARM_MAIN_NETWORK_DEVICE,a,d,d.id == ic::NetworkDeviceById("sw-a")));
             matches |> group_by({}) |> project({n:count()})`;
         assert.deepEqual(run(preferred).values.r,[{n:2}]);
@@ -113,7 +113,7 @@ data alarm_names = query_remote! {
         db.exec("UPDATE EntNetworkElementView SET sn='sw-b' WHERE id='sw-a'");
         assert.deepEqual(run(preferred).values.r,[{n:1}]);
         db.exec("UPDATE EntNetworkElementView SET sn='sn-a' WHERE id='sw-a'");
-        const devices = 'let d=from_union!(ic::DeviceBase,[ic::NETWORK_DEVICE,ic::SERVER_DEVICE]);';
+        const devices = 'let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);';
         const filtered = devices + 'd |> filter(d.resource_kind != excluded) |> group_by({}) |> project({n:count()})';
         for (const variant of ['Server','NetworkDevice']) {
             const value = 'ic::ResourceKind::' + variant;
@@ -123,9 +123,9 @@ data alarm_names = query_remote! {
         }
         assert.throws(()=>run(filtered, undefined, 'data excluded="Server";'), /matching business types.*ic::ResourceKind.*String/);
         const selectedReadings = `
-            let a=from(ic::SERVER_KPI).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
+            let a=from(ic::ServerKpi::SOURCE).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
             let rows=a |> project({id:server.id,ts:k.server_kpi_ts_raw});
-            let b=from(ic::SERVER_KPI).as!(k2) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(peer);
+            let b=from(ic::ServerKpi::SOURCE).as!(k2) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(peer);
             let g=b |> group_by(peer);
             let counts=g |> project({key:peer.id,n:count()});
             let best=counts |> order_by(desc(counts.n),asc(counts.key)) |> top(1);
@@ -144,17 +144,17 @@ data alarm_names = query_remote! {
             'b |> project({key:peer.id})').replace(/let g=b[^;]+;\s*let counts=g[^;]+;/,'');
         assert.deepEqual(run(duplicates).values.r,[{n:503}]);
         assert.deepEqual(run(duplicates.replace('filter(exists(', 'filter(!exists(')).values.r,[{n:0}]);
-        const tenants = devices + 'let t=from(ic::TENANT);';
+        const tenants = devices + 'let t=from(ic::Tenant::SOURCE);';
         const fd=`
-            let d=from(ic::NETWORK_DEVICE);
-            let t=from(ic::TENANT);
+            let d=from(ic::NetworkDevice::SOURCE);
+            let t=from(ic::Tenant::SOURCE);
             let j=d |> connect(allow_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by(d);
             let x=g |> project({id:d.id,status:d.unified_status,tenant:t.tenant_name,n:count()});
             x |> order_by(asc(x.id)) |> top(10)`;
         assert.deepEqual(run(fd).values.r.map(r=>[r.tenant,r.n]),[['甲',1],['甲',1]]);
         assert.throws(()=>run(fd.replace('group_by(d)','group_by(allow_none(t))')));
-        const ordinal='let t=from(ic::TENANT); let all=t |> project({id:t.tenant_id}); all |> order_by(asc(all.id)) |> nth(2)';
+        const ordinal='let t=from(ic::Tenant::SOURCE); let all=t |> project({id:t.tenant_id}); all |> order_by(asc(all.id)) |> nth(2)';
         assert.deepEqual(run(ordinal).values.r,[{id:'other'}]);
         assert.deepEqual(run(ordinal.replace('nth(2)','nth(4)')).values.r,[]);
         const picked=ordinal+' |> into_opt()';
@@ -167,7 +167,7 @@ data alarm_names = query_remote! {
             let j=d |> connect(deny_none(ic::DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by({id:t.tenant_id});
             let c=g |> project({id:g.id,n:count()});
-            let a=from(ic::TENANT);
+            let a=from(ic::Tenant::SOURCE);
             let allrows=a |> project({tid:a.tenant_id});
             let z=allrows |> connect(allow_none(c));
             let o=z |> project({tenant:z.tid,n:(z.n |> unwrap_or(0)) * 2 - (z.n |> unwrap_or(0))});
@@ -178,8 +178,8 @@ data alarm_names = query_remote! {
             'ratio(z.n,z.n),growth:growth_rate(z.n,z.n),delta:difference(z.n,z.n)');
         assert.deepEqual(run(nullableMetrics).values.r.map(({n,growth,delta})=>[n,growth,delta]),
             [[null,null,null],[null,null,null],[1,0,0]]);
-        const denominator='data totals=query_remote! {let t=from(ic::TENANT);t |> group_by({}) |> project({n:count()}) |> into_opt()};data total=map_opt(totals,$.n);';
-        const shares=run(`let t=from(ic::TENANT);let g=t |> group_by({key:t.tenant_id});
+        const denominator='data totals=query_remote! {let t=from(ic::Tenant::SOURCE);t |> group_by({}) |> project({n:count()}) |> into_opt()};data total=map_opt(totals,$.n);';
+        const shares=run(`let t=from(ic::Tenant::SOURCE);let g=t |> group_by({key:t.tenant_id});
             let p=g |> project({key:g.key,share:ratio(count(),total)});
             p |> filter(deny_none(p.share > Ratio(0.25))) |> order_by(desc(p.share)) |> top(3)`,undefined,denominator);
         assert.equal(shares.values.r.length,3);
@@ -187,7 +187,7 @@ data alarm_names = query_remote! {
         const byIdentity = byTenant.replace('group_by({id:t.tenant_id})','group_by(t)')
             .replace('id:g.id','id:t.tenant_id');
         assert.deepEqual(run(byIdentity).values.r,run(byTenant).values.r);
-        const double = tenants.replace(devices,'let d=from(ic::NETWORK_DEVICE);') + `
+        const double = tenants.replace(devices,'let d=from(ic::NetworkDevice::SOURCE);') + `
             let j=d |> connect(deny_none(ic::NETWORK_DEVICE_BELONGS_TO_TENANT),d,t);
             let g=j |> group_by({owner:t,device:d});
             let o=g |> project({id:g.device.id,tenant:g.owner.tenant_name,n:count()});
@@ -253,7 +253,7 @@ data alarm_names = query_remote! {
         assert.equal(program.bindings.get('alarm_names').result.element.fields.label.kind, 'scalar');
         const unbounded = `
 data rows = query_remote! {
-    let k = from(ic::SERVER_KPI).as!(sample) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(device);
+    let k = from(ic::ServerKpi::SOURCE).as!(sample) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(device);
     let readings = k |> project({id:device.id, ts:sample.server_kpi_ts_raw});
     readings |> top_per({device:readings.id}, desc(readings.ts), 1)
 };
@@ -270,14 +270,14 @@ answer tree! { Answer [] };`;
         assert.deepEqual(run(byIdentity).values.r.map(row => row.n),[0,1,503]);
         db.exec("UPDATE V_TENANT SET TENANT_NAME=NULL WHERE REL_TENANT_ID='other'");
         const filterRows = predicate => run(`
-            let t=from(ic::TENANT);
+            let t=from(ic::Tenant::SOURCE);
             let f=t |> filter(${predicate});
             let o=f |> project({name:t.tenant_name});
             o |> order_by(asc(o.name)) |> top(10)`).values.r;
         const unknown = 't.tenant_name == "甲"';
         // Both serials are present (Option(String)); both product names are NULL.
         const matched = predicate => run(`
-            let a=from(ic::NETWORK_DEVICE);
+            let a=from(ic::NetworkDevice::SOURCE);
             let f=a |> filter(${predicate});
             let o=f |> project({sn:a.sn});
             o |> order_by(asc(o.sn)) |> top(10)`).values.r.map(r=>r.sn);

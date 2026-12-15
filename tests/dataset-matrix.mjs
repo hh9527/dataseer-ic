@@ -19,9 +19,9 @@ let rejected = 0;
 const A = 'Server1', B = 'Server2', C = 'Storage1';
 const entities = [A,B,C];
 const readings = [A,A,B,C,C];
-const devices = 'from_union!(ic::DeviceBase,[ic::SERVER_DEVICE,ic::STORAGE_DEVICE])';
-const samples = 'from_union!(ic::DeviceMemorySample,[ic::SERVER_KPI,ic::STORAGE_DEVICE_KPI])';
-const fans = 'from_union!(ic::Fan,[ic::SERVER_FAN,ic::STORAGE_FAN])';
+const devices = 'from_union!(ic::DeviceBase,[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE])';
+const samples = 'from_union!(ic::DeviceMemorySample,[ic::ServerKpi::SOURCE,ic::StorageDeviceKpi::SOURCE])';
+const fans = 'from_union!(ic::Fan,[ic::ServerFan::SOURCE,ic::StorageFan::SOURCE])';
 const latest = `${samples} |> top_per({kind:d.resource_kind,id:d.device_id},desc(d.ts),1)`;
 const threshold = 'deny_none(d.memory_usage>ic::MemoryUtilization(80))';
 const hot = `${latest} |> filter(${threshold})`;
@@ -253,13 +253,13 @@ function suite(integration) {
         const selection=`data a=query_remote! {${branches}a};data b=query_remote! {${branches}b};`;
         test(tag+'-remote',unionQuery(target,''),verify,undefined,selection);
     }
-    const entityBranches = 'let a=from(ic::SERVER_DEVICE);let b=from(ic::STORAGE_DEVICE);';
+    const entityBranches = 'let a=from(ic::ServerDevice::SOURCE);let b=from(ic::StorageDevice::SOURCE);';
     unionCase('I01-U','DeviceBase',entityBranches,sameKeys(entities));
-    unionCase('I02-U','DeviceBase','let a=from(ic::PON_OLT);let b=from(ic::PON_ONU);',sameKeys(['PonElement1','PonElement2']));
-    unionCase('I03-U','DeviceMemorySample','let a=from(ic::SERVER_KPI);let b=from(ic::STORAGE_DEVICE_KPI);',sameKeys(readings));
+    unionCase('I02-U','DeviceBase','let a=from(ic::PonDevice::OLT);let b=from(ic::PonDevice::ONU);',sameKeys(['PonElement1','PonElement2']));
+    unionCase('I03-U','DeviceMemorySample','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);',sameKeys(readings));
     for(const i of [4,5,10,11,12,15]) {
         const target = i===12?'Fan':'DeviceMemorySample';
-        const other = i===12?'SERVER_FAN':'SERVER_KPI';
+        const other = i===12?'ServerFan::SOURCE':'ServerKpi::SOURCE';
         unionCase(`I${String(i).padStart(2,'0')}-U`,target,inputs[i-1][0]+`let a=x;let b=from(ic::${other});`,/union_all! requires a remote Dataset branch/);
     }
     const split = `let a=x |> filter(x.resource_kind==ic::ResourceKind::Server);let b=x |> filter(x.resource_kind==ic::ResourceKind::Storage);`;
@@ -267,8 +267,8 @@ function suite(integration) {
         const source=i===14?`let d=${samples};let x=d |> order_by(desc(d.ts)) |> top(1);`:inputs[i-1][0];
         unionCase(`I${String(i).padStart(2,'0')}-U`,'DeviceMemorySample',source+split,sameKeys(inputs[i-1][1]));
     }
-    const expandedBranches = `let sv=from(ic::SERVER_DEVICE);let a=sv |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(sf);
-        let st=from(ic::STORAGE_DEVICE);let b=st |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN)).as!(tf);`;
+    const expandedBranches = `let sv=from(ic::ServerDevice::SOURCE);let a=sv |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(sf);
+        let st=from(ic::StorageDevice::SOURCE);let b=st |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN)).as!(tf);`;
     unionCase('I13-U','Fan',expandedBranches,sameKeys([A,A,C]));
 
     const equals = expected => actual=>assert.deepEqual(actual,expected);
@@ -376,7 +376,7 @@ function suite(integration) {
     }
     test('C34-mismatch',counts+`let z=totals |> filter(totals.id == max(totals.n));z${ordered}`,/business type/);
     // The grain of a device determines its label and the unique site it references.
-    const bySite = `let d=from(ic::NETWORK_DEVICE);
+    const bySite = `let d=from(ic::NetworkDevice::SOURCE);
         let x=d |> connect(deny_none(ic::NETWORK_DEVICE_LOCATED_AT_SITE)).as!(site);
         let g=x |> group_by({id:d.id,label:d.device_name,site:site.site_id,display:site.site_name});
         let pts=g |> project({id:g.id,site:g.site,n:count()});
@@ -388,7 +388,7 @@ function suite(integration) {
     const hiddenSite=bySite.replace('site:g.site','site:g.label');
     test('C35-transitive',hiddenSite,rows=>assert.deepEqual(rows.map(r=>r.id).sort(),['n1','n2']));
     const noDevice = bySite.replace('id:g.id','id:g.label');
-    test('C35-many',noDevice.replace('let d=from(ic::NETWORK_DEVICE);','let site=from(ic::SITE);')
+    test('C35-many',noDevice.replace('let d=from(ic::NetworkDevice::SOURCE);','let site=from(ic::Site::SOURCE);')
         .replace('x=d |>','x=site |>').replace('as!(site)','as!(d)').replace('n:count()','n:count_distinct(d.id)'),/pivot/);
     test('C35-missing-component',counts.replace('id:projected.id','id:projected.id,t:projected.t')+
         `totals |> pivot({index:$.kind,columns:$.id,values:$.n,max_rows:5,max_columns:5})`,/pivot/);
@@ -403,16 +403,16 @@ function suite(integration) {
     test('C15-latest',raw(hot)+timestamps,rows=>assert.deepEqual(ages(rows),[3,5]));
     test('C15-first-filter',raw(latest.replace(' |> top_per',` |> filter(${threshold}) |> top_per`))+timestamps,rows=>assert.deepEqual(ages(rows),[1,3,5]));
     test('C16-twice',raw(latest+' |> top_per(d,desc(d.ts),1)')+timestamps,rows=>assert.deepEqual(ages(rows),[2,3,5]));
-    const servers='let sv=from(ic::SERVER_DEVICE);';
+    const servers='let sv=from(ic::ServerDevice::SOURCE);';
     const children=' |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(fan);';
     const showFans='let z=rows |> project({id:fan.server_fan_name});z'+ordered;
     test('C17-limit-first',servers+'let first=sv |> order_by(asc(sv.id)) |> top(1);let rows=first'+children+showFans,equals([{id:'c1'},{id:'c2'}]));
     test('C17-expand-first',servers+'let rows=sv'+children+showFans.replace('top(100)','top(1)'),equals([{id:'c1'}]));
-    const selectedChildren = `let sk=from(ic::SERVER_KPI);
+    const selectedChildren = `let sk=from(ic::ServerKpi::SOURCE);
         let servers=sk |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(sv);
         let s=servers |> top_per(sv,desc(sk.server_kpi_ts_raw),1) |> filter(deny_none(sk.server_memory_sample>ic::MemoryUtilization(80)));
         let a=s |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(sf);
-        let tk=from(ic::STORAGE_DEVICE_KPI);
+        let tk=from(ic::StorageDeviceKpi::SOURCE);
         let stores=tk |> connect(deny_none(ic::STORAGE_DEVICE_HAS_KPI)).as!(st);
         let t=stores |> top_per(st,desc(tk.ts),1) |> filter(deny_none(tk.memory_usage>ic::MemoryUtilization(80)));
         let b=t |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN)).as!(tf);`;
@@ -454,7 +454,7 @@ function suite(integration) {
     test('C25-link',`${raw(latest)}let m=x |> connect(deny_none(labels));
         let z=m |> project({id:x.device_id,title:labels.title});z${ordered}`,titles,undefined,labels);
     test('C25-missing',lookup.replace('kind:e.resource_kind,',''),/kind/);
-    const pair=`let a=from(ic::SERVER_KPI);let b=from(ic::SERVER_KPI);
+    const pair=`let a=from(ic::ServerKpi::SOURCE);let b=from(ic::ServerKpi::SOURCE);
         let both=a |> pair(b) |> filter(deny_none(a.server_memory_sample>ic::MemoryUtilization(80))) |> group_by({before:a,after:b});
         let z=both |> project({before:avg(a.server_memory_sample),after:avg(b.server_memory_sample)});
         z |> order_by(desc(difference(z.after,z.before))) |> top(10)`;
@@ -464,7 +464,7 @@ function suite(integration) {
         test('C29-'+stage,src+'x |> filter(deny_none(x.memory_usage>ic::CpuUtilization(80)))'+tally,/MemoryUtilization|business type/);
     }
     test('C30-projection',servers+'sv |> project({one:sv.bad_one,two:sv.bad_two})',/bad_one[\s\S]*bad_two/);
-    test('C30-branches',unionQuery('DeviceBase','let a=from(ic::SERVER_KPI);let b=from(ic::STORAGE_DEVICE_KPI);'),/SERVER_KPI[\s\S]*STORAGE_DEVICE_KPI/);
+    test('C30-branches',unionQuery('DeviceBase','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);'),/ServerKpi::SOURCE[\s\S]*StorageDeviceKpi::SOURCE/);
     test('C31-visibility',projectSamples+'x |> project({gone:s.memory_usage})',/not an input|离开|投影/);
     test('C31-alias',`let rows=${samples}.as!(q);let z=rows |> project({kind:q.resource_kind,id:q.device_id});z${ordered}`,sameKeys(readings));
     for(const n of [110,111,500,501]) {
@@ -472,9 +472,9 @@ function suite(integration) {
         test('C32-'+n,projectSamples+`x |> order_by(asc(x.t)) |> top(${n})`,result,'Table(data=r)');
     }
 
-    const subset='let e=from(ic::PON_DEVICE);let child=from(ic::PON_OLT);let hits=e |> filter(exists(child));let z=hits |> project({id:e.id});z'+ordered;
+    const subset='let e=from(ic::PonDevice::SOURCE);let child=from(ic::PonDevice::OLT);let hits=e |> filter(exists(child));let z=hits |> project({id:e.id});z'+ordered;
     test('C01-subset',subset,equals([{id:'1'}]));
-    test('C01-other',subset.replace('ic::PON_OLT','ic::SERVER_DEVICE'),missing);
+    test('C01-other',subset.replace('ic::PonDevice::OLT','ic::ServerDevice::SOURCE'),missing);
     const doubled=entitySide+`let d2=${devices};let right=d2 |> project({rk:d2.resource_kind,ri:d2.device_id});
         let both=base |> connect(deny_none(right));`;
     const probe=`let g=mixed |> group_by(mixed);let z=g |> project({id:g.id,n:count()});z${ordered}`;
@@ -483,12 +483,12 @@ function suite(integration) {
     test('C03-ambiguous',doubled+'let mixed=both;'+probe,/多个身份/);
     test('C03-explicit',doubled+'let mixed=both |> project({kind:base.kind,id:base.id});'+probe,rows=>assert.equal(rows.length,3));
     test('C03-both',doubled+'let mixed=both;'+probe.replace('group_by(mixed)','group_by({kind:mixed.kind,id:mixed.id})'),rows=>assert.equal(rows.length,3));
-    const countParts = servers+`let f=from(ic::SERVER_FAN);let j=sv |> connect(allow_none(ic::FAN_PARENT_SERVER),f,sv);
+    const countParts = servers+`let f=from(ic::ServerFan::SOURCE);let j=sv |> connect(allow_none(ic::FAN_PARENT_SERVER),f,sv);
         let grouped=j |> group_by(sv);let z=grouped |> project({id:sv.id,n:count(f.server_fan_id)});z${ordered}`;
     test('C05-empty',countParts,equals([{id:'1',n:2},{id:'2',n:0}]));
     test('C05-matched',countParts.replace('allow_none','deny_none'),equals([{id:'1',n:2}]));
     const existsParts='exists(ic::FAN_PARENT_SERVER,f,sv,is_some(f.unified_health_status))';
-    const partTally=predicate=>servers+`let f=from(ic::SERVER_FAN);sv |> filter(${predicate})${tally}`;
+    const partTally=predicate=>servers+`let f=from(ic::ServerFan::SOURCE);sv |> filter(${predicate})${tally}`;
     test('C06-duplicates',partTally(existsParts),count(1));
     test('C06-two',partTally(existsParts.slice(0,-1)+',2)'),count(1));
     test('C06-three',partTally(existsParts.slice(0,-1)+',3)'),count(0));
@@ -499,11 +499,11 @@ function suite(integration) {
     const dependencies = `let e=${devices};let g=e |> group_by(e);let z=g |> project({id:e.device_id,title:e.name,n:count()});z${ordered}`;
     test('C14-dependent',dependencies,rows=>assert.deepEqual(rows.map(r=>r.title).sort(),['X','X','Y']));
     test('C14-undetermined',dependencies.replace('group_by(e)','group_by({k:e.resource_kind})'),/group|分组/);
-    const traits=`let d=from_union!(ic::DeviceBase + ?ic::WithFan,[ic::SERVER_DEVICE,ic::PON_DEVICE]);let z=d |> project({id:d.device_id,n:count(d.fans)});z${ordered}`;
+    const traits=`let d=from_union!(ic::DeviceBase + ?ic::WithFan,[ic::ServerDevice::SOURCE,ic::PonDevice::SOURCE]);let z=d |> project({id:d.device_id,n:count(d.fans)});z${ordered}`;
     test('C20-optional',traits,rows=>assert.deepEqual(rows.map(r=>r.n).sort(),[0,2,null,null]));
     test('C20-required',traits.replace('?ic::','ic::'),rows=>assert.deepEqual(rows.map(r=>r.n).sort(),[0,2]));
     test('C21-unpublished',unionQuery('Fan',entityBranches),/cannot align/);
-    test('C21-fabricated',unionQuery('DeviceBase','let s=from(ic::SERVER_DEVICE);let a=s |> project({device_id:s.id,name:s.name});let b=from(ic::STORAGE_DEVICE);'),/source identity grain/);
+    test('C21-fabricated',unionQuery('DeviceBase','let s=from(ic::ServerDevice::SOURCE);let a=s |> project({device_id:s.id,name:s.name});let b=from(ic::StorageDevice::SOURCE);'),/source identity grain/);
     const limitPer=observed+entitySide+`let best=base |> order_by(asc(base.id),asc(base.label)) |> top(2);
         let selected=projected |> filter(exists(best));selected |> truncate_per({k:selected.kind,id:selected.id},desc(selected.t),2) |> order_by(asc(selected.t)) |> top(4)`;
     test('C22-bounded',limitPer,rows=>assert.deepEqual(ages(rows),[1,2,4,5]));
@@ -520,7 +520,7 @@ function suite(integration) {
         test(`C22-${name}-group`,subset+`let g=picked |> group_by({kind:picked.kind,id:picked.id});
             g |> project({id:g.id,n:count()}) |> into_opt()`,row=>assert.equal(row.value.n,1),emptyDisplay);
     }
-    const overlapping=`let a=from(ic::SERVER_DEVICE);let b=from(ic::SERVER_DEVICE);
+    const overlapping=`let a=from(ic::ServerDevice::SOURCE);let b=from(ic::ServerDevice::SOURCE);
         let u=union_all!(ic::DeviceBase,[a,b]);let base=u |> project({id:u.device_id,kind:u.resource_kind});
         let single=base |> filter(${fixedId} && ${fixedKind});`;
     test('C22-overlap',overlapping+'single |> into_opt()',/proven result bound|至多一行/,emptyDisplay);
@@ -558,14 +558,14 @@ function suite(integration) {
     test('C27-budget',pivot.replace('max_columns:2','max_columns:1'),{runtime:/max_columns/});
     test('C27-row-budget',pivot.replace('max_rows:5','max_rows:4'),{runtime:/max_rows/});
     test('C27-terminal',pivot+' |> distinct()',/pivot is terminal/);
-    const bucket = time=>`let k=from(ic::SERVER_KPI);let g=k |> group_by({day:${time}});let z=g |> project({id:g.day,n:count()});z${ordered}`;
+    const bucket = time=>`let k=from(ic::ServerKpi::SOURCE);let g=k |> group_by({day:${time}});let z=g |> project({id:g.day,n:count()});z${ordered}`;
     test('C28-utc',bucket('utc_bucket(k.server_kpi_ts_raw,CalendarUnit::Day)'),rows=>assert.deepEqual(rows.map(r=>normalize(r.id)),[1,2,3]));
     test('C28-zone',bucket('calendar_bucket(k.server_kpi_ts_raw,CalendarUnit::Day,TimeZone("America/New_York"))'),rows=>assert.deepEqual(rows.map(r=>String(r.id).slice(0,10)),['2025-12-31','2026-01-01','2026-01-02']));
 
-    // Direct model nodes and a real VirtualSubDataset exercise the same consumers
+    // Direct model nodes and a real Subset exercise the same consumers
     // independently of the normalized cross-domain keys above.
-    for(const type of ['PON_DEVICE','PON_OLT','PON_ONU']) {
-        const ids = type==='PON_DEVICE'?['1','2']:type==='PON_OLT'?['1']:['2'];
+    for(const type of ['PonDevice::SOURCE','PonDevice::OLT','PonDevice::ONU']) {
+        const ids = type==='PonDevice::SOURCE'?['1','2']:type==='PonDevice::OLT'?['1']:['2'];
         const root = `let source=from(ic::${type});`;
         const expected=equals(ids.map(id=>({id})));
         const rows = 'let z=source |> project({id:source.id});z';
@@ -575,28 +575,28 @@ function suite(integration) {
         test(prefix+'R',root+'let ranked=source |> top_per(source,asc(source.id),1);let z=ranked |> project({id:source.id});z'+ordered,expected);
         test(prefix+'B',root+rows+' |> into_opt()',/at most one|上界|至多一行|0\.\.1/,emptyDisplay);
         for(const [tag,step] of [['X','filter(exists(source))'],['M','connect(deny_none(source))'],['J','connect(allow_none(source))']]) {
-            const base='let all=from(ic::PON_DEVICE);';
+            const base='let all=from(ic::PonDevice::SOURCE);';
             test(prefix+tag,root+base+`let filtered=all |> ${step};let z=filtered |> project({id:all.id});z${ordered}`,tag==='J'?equals([{id:'1'},{id:'2'}]):expected);
         }
     }
-    const alarms='let a=from(ic::CURRENT_ALARM);let d=from(ic::NETWORK_DEVICE);';
+    const alarms='let a=from(ic::CurrentAlarm::SOURCE);let d=from(ic::NetworkDevice::SOURCE);';
     const priority=alarms+'a |> filter(exists(ic::ALARM_MAIN_NETWORK_DEVICE,a,d,d.id==ic::NetworkDeviceById("n1")))'+tally;
     test('C08-priority',priority,count(2));
     db.exec("UPDATE EntNetworkElementView SET sn='n2' WHERE id='n1'");
     test('C08-collision',priority,count(1));
     db.exec("UPDATE EntNetworkElementView SET sn='sn1' WHERE id='n1'");
-    const bridge=`let l=from(ic::PHYSICAL_LINK);let s=from(ic::SITE);
+    const bridge=`let l=from(ic::PhysicalLink::SOURCE);let s=from(ic::Site::SOURCE);
         let j=l |> connect(deny_none(ic::PHYSICAL_LINK_ENDPOINT_SITE),l,s);
         let g=j |> group_by(s);let z=g |> project({id:s.site_id,n:count_distinct(l.physical_link_id)});z${ordered}`;
     test('C09-distinct',bridge,equals([{id:'p',n:2}]));
-    test('C09-inflated',bridge.replace('count_distinct(l.physical_link_id)','count()'),/展开|multiply|重复/);
+    test('C09-joined-rows',bridge.replace('count_distinct(l.physical_link_id)','count()'),equals([{id:'p',n:4}]));
     test('C37-distinct-label',bridge.replace('l.physical_link_id','l.physical_link_name'),equals([{id:'p',n:1}]));
-    const repeatedDevices = `let d=from(ic::NETWORK_DEVICE);
+    const repeatedDevices = `let d=from(ic::NetworkDevice::SOURCE);
         let x=d |> connect(deny_none(ic::NETWORK_DEVICE_LOCATED_AT_SITE)).as!(site);
         let y=x |> connect(deny_none(ic::NETWORK_DEVICE_LOCATED_AT_SITE)).as!(peer);
         let g=y |> group_by({id:site.site_id});let z=g |> project({id:g.id,n:count_distinct(d.id)});z${ordered}`;
     test('C37-duplicates',repeatedDevices,equals([{id:'p',n:2}]));
-    test('C37-duplicate-count',repeatedDevices.replace('count_distinct(d.id)','count(d.id)'),/展开|重复/);
+    test('C37-duplicate-count',repeatedDevices.replace('count_distinct(d.id)','count(d.id)'),equals([{id:'p',n:4}]));
     const partitioned = raw(samples)+'let winners=x |> top_per({id:x.device_id},desc(x.ts),1);let z=winners |> project({id:winners.device_id,t:winners.ts});z'+ordered;
     test('C18-cross-domain',partitioned,rows=>assert.deepEqual(ages(rows),[3,5]));
     test('C18-domain-key',partitioned.replace('{id:x.device_id}','{k:x.resource_kind,id:x.device_id}'),rows=>assert.deepEqual(ages(rows),[2,3,5]));
