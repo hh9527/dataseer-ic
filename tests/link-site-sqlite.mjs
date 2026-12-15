@@ -131,10 +131,33 @@ try {
         }
         assert.equal(alarmCount('let matched=a |> connect(allow_none(devices));'),6);
         assert.equal(alarmCount('let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,d.resource_kind != ic::ResourceKind::Storage));'),2);
+        const atSite=`let site=from(ic::SITE);
+            let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,
+                exists(ic::DEVICE_BELONGS_TO_SITE,d,site,deny_none(site.site_name=="同名"))));`;
+        assert.equal(alarmCount(atSite),2);
+        assert.equal(alarmCount(atSite.replace('同名','其他')),0);
         // Two events point to one device. Reordering and internal projections
         // must preserve both occurrences and exclude the other tenant's event.
         db.exec(`INSERT INTO T_CURRENT_ALARM(CSN,MEDN,TENANTID,MECATEGORY)
             VALUES(7,'n1','alarm-tenant','NetworkElement')`);
+        const perDevice = `data rows=query_remote! {
+            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let joined=d |> connect(allow_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(event);
+            let g=joined |> group_by(d);
+            let out=g |> project({id:g.device_id,n:count(event.alarm_csn)});
+            out |> order_by(asc(out.id)) |> top(50)
+        };answer tree! {Answer [Table(data=rows)]};`;
+        const totals = run(perDevice);
+        assert.equal(totals.find(row=>row.id==='n1').n,2);
+        assert.equal(totals.find(row=>row.id==='n2').n,0);
+        assert.throws(()=>compile(perDevice.replace('group_by(d)','group_by(d.resource_kind)')
+            .replace('id:g.device_id','id:g.resource_kind')),/展开/);
+        assert.throws(()=>compile(perDevice.replace('count(event.alarm_csn)','count()')),/展开|multiply/);
+        const reversed = perDevice.replace(/let d=from_union!.*\n.*as!\(event\);/,
+            `let a=from(ic::CURRENT_ALARM);
+            let joined=a |> connect(deny_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(d);`)
+            .replace('count(event.alarm_csn)','count()');
+        assert.deepEqual(run(reversed),totals.filter(row=>row.n>0));
         const events = (body, key='a.alarm_csn') => run(`
           data rows=query_remote! {
             let a=from(ic::CURRENT_ALARM);
@@ -273,7 +296,7 @@ try {
              let result=linked |> filter(deny_none(site.site_name=="同名")) |> project({id:devices.id});`);
         assert.deepEqual(run(inferredSite),run(projectedSite));
         assert.throws(()=>compile(projectedSite.replace('NETWORK_DEVICE_LOCATED_AT_SITE','PON_ONU_PARENT_OLT')),/端点/);
-        assert.throws(()=>compile(groupedLinks.replace('count_distinct(l.physical_link_id)','count()')), /展开|重复/);
+        assert.deepEqual(run(groupedLinks.replace('count_distinct(l.physical_link_id)','count()')),run(groupedLinks));
         const ids=run(expanded).map(row=>row.id);
         assert.equal(ids.filter(id=>id==='n1').length,4);
         assert.equal(ids.filter(id=>id==='pon').length,3);

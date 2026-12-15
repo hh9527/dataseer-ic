@@ -45,6 +45,7 @@ function fixture() {
         CREATE TABLE T_CURRENT_ALARM(CSN INTEGER,MEDN TEXT,MECATEGORY TEXT,TENANTID TEXT,CLEARED INTEGER);
         INSERT INTO T_CURRENT_ALARM VALUES (1,'n1','NetworkElement','t',0),(2,'sn1','NetworkElement','t',0),(3,'n2','NetworkElement','t',0);
         CREATE TABLE NetworkDeviceKPI(resId TEXT);
+        CREATE TABLE PonDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
         CREATE TABLE EntPonElement(id TEXT PRIMARY KEY,classification TEXT,name TEXT);
         INSERT INTO EntPonElement VALUES ('1','ne.category.olt','X'),('2','ne.category.pon.onu','Y');
         CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,memUsage REAL);
@@ -290,6 +291,8 @@ function suite(integration) {
     const onlyMatch = equals([{id:'c3'}]);
     for (const [name,op,want] of [
         ['exists','filter(exists(selected))',onlyMatch],
+        ['overlap','filter(exists(selected) || exists(selected))',onlyMatch],
+        ['negated','filter(!exists(selected) && !exists(selected))',equals([{id:'c1'},{id:'c2'},{id:'c4'}])],
         ['anti','filter(!exists(selected))',equals([{id:'c1'},{id:'c2'},{id:'c4'}])],
         ['inner','connect(deny_none(selected))',onlyMatch],
         ['left','connect(allow_none(selected))',equals(['c1','c2','c3','c4'].map(id=>({id})))],
@@ -313,11 +316,43 @@ function suite(integration) {
     test('C33-global','selected |> group_by({}) |> project({n:count()})',/Duplicate declaration/,undefined,
         'data selected=1;'+bounded);
     test('C33-shadow',`let selected=${devices};selected |> group_by({}) |> project({n:count()})`,/proven result bound/,undefined,population);
+    const owners=raw(samples)+`let g=x |> group_by(x);let z=g |> project({kind:g.resource_kind,id:g.device_id,title:g.name,n:count()});z${ordered}`;
+    test('subject-attributes',owners,rows=>{
+        sameKeys(entities)(rows);
+        for(const row of rows) {
+            assert.equal(row.title,key(row)===C?'Y':'X');
+            assert.equal(row.n,readings.filter(id=>id===key(row)).length);
+        }
+    });
+    test('subject-aggregate',owners.replace('title:g.name','peak:max(g.memory_usage)'),rows=>{
+        sameKeys(entities)(rows);
+        const expected=new Map([[A,90],[B,81],[C,85]]);
+        for(const row of rows)assert.equal(row.peak,expected.get(key(row)));
+    });
+    for(const member of ['ts','cpu_usage','memory_usage'])
+        test('subject-reject-'+member,owners.replace('title:g.name','title:g.'+member),/does not determine/);
     const observed = `${raw(samples)}let projected=x |> project({${sourceKeys},t:x.ts,v:x.memory_usage});`;
+    for(const [stage,source,column] of [['model',raw(samples),'x.resource_kind'],['projected',observed,'projected.kind']]) {
+        const [input,name]=column.split('.');
+        test('single-group-'+stage,source+`let g=${input} |> group_by(${column});let z=g |> project({id:g.${name},n:count()});z${ordered}`,
+            rows=>assert.deepEqual(rows.map(row=>row.n).sort(),[2,3]));
+    }
+    test('C33-mixed',observed+`let z=projected |> filter(exists(projected) || projected.id==ic::DeviceById("1"));z${ordered}`,
+        rows=>{sameKeys(readings)(rows);assert.deepEqual(Object.keys(rows[0]).sort(),['id','kind','t','v']);});
     const present='(projected.v>ic::MemoryUtilization(80))';
     const tally = ' |> group_by({}) |> project({n:count()})';
     const count = n=>equals([{n}]);
+    for(const [policy,n] of [['deny_none',3],['allow_none',4]]) {
+        test('C10-count-'+policy,observed+`projected |> group_by({}) |> project({n:count_if(${policy}(${present}))})`,count(n));
+    }
+    const dayGroups=bucket=>observed+`let g=projected |> group_by({day:${bucket}});let z=g |> project({id:g.day,n:count()});z${ordered}`;
+    test('calendar-utc',dayGroups('utc_bucket(projected.t,CalendarUnit::Day)'),
+        rows=>assert.deepEqual(rows.map(r=>r.id),[1,2,3,4,5].map(day=>`2026-01-0${day}T00:00:00.000Z`)));
+    test('calendar-zoned',dayGroups('calendar_bucket(projected.t,CalendarUnit::Day,zone)'),
+        rows=>assert.equal(rows[0].id,'2025-12-31T16:00:00.000Z'),undefined,'data zone=TimeZone("Asia/Shanghai");');
+    test('calendar-type',dayGroups('utc_bucket(projected.id,CalendarUnit::Day)'),/DateTimeUtc/);
     test('C10-boolean',observed+`projected |> filter(is_some(projected.v)) |> filter(${present})${tally}`,/Option\(Bool\)|可空/);
+    test('C10-fallback-then-and',observed+`projected |> filter(${present} |> unwrap_or(False) && True)${tally}`,count(3));
     test('C10-narrow',observed+`let ok=projected |> project({v:deny_none(projected.v)});ok |> filter(ok.v>ic::MemoryUtilization(80))${tally}`,count(3));
     for(const [operator,constant,noneFalse,noneTrue] of [['||','True',5,5],['||','False',3,4],['&&','True',3,4],['&&','False',0,0]]) {
         for(const reverse of [false,true]) {
@@ -347,6 +382,8 @@ function suite(integration) {
         let pts=g |> project({id:g.id,site:g.site,n:count()});
         pts |> pivot({index:$.site,columns:$.id,values:$.n,max_rows:5,max_columns:5})`;
     test('C35-dependent',bySite,rows=>assert.deepEqual(rows.map(r=>r.id).sort(),['n1','n2']));
+    test('C35-ordered',bySite.replace('pts |> pivot','pts |> order_by(desc(pts.n)) |> pivot'),
+        rows=>assert.deepEqual(rows.map(r=>r.id).sort(),['n1','n2']));
     test('C35-non-key',bySite.replace('id:g.id','id:g.label'),/pivot/);
     const hiddenSite=bySite.replace('site:g.site','site:g.label');
     test('C35-transitive',hiddenSite,rows=>assert.deepEqual(rows.map(r=>r.id).sort(),['n1','n2']));
@@ -383,6 +420,12 @@ function suite(integration) {
     test('C18-align-endpoint',rankedChildren,equals([{id:'c3'}]));
     test('C18-align-duplicates',rankedChildren.replaceAll('),1) |> filter','),2) |> filter'),equals([{id:'c1'},{id:'c2'},{id:'c3'}]));
 
+    const identityUnion=entityBranches+`let sw=union_all!(ic::DeviceBase,[a,b]);let g=sw |> group_by(sw);
+        let z=g |> project({kind:g.resource_kind,id:g.device_id,title:g.name,n:count()});z${ordered}`;
+    test('union-identity-members',identityUnion,rows=>{
+        sameKeys(entities)(rows);
+        for(const row of rows)assert.equal(row.title,key(row)===C?'Y':'X');
+    });
     const duplicate = unionQuery('DeviceBase',entityBranches).replace('[a,b]','[a,a]');
     test('C19-reverse',unionQuery('DeviceBase',entityBranches).replace('[a,b]','[b,a]'),sameKeys(entities));
     test('C19-overlap',duplicate,sameKeys([A,A,B,B]));
@@ -402,7 +445,11 @@ function suite(integration) {
     const titles = rows=>assert.deepEqual(rows.map(r=>r.title).sort(),['X','X','Y']);
     test('C36-distinct',lookup.replace('base |> lookup_identity','base |> distinct() |> lookup_identity'),titles);
     test('C36-distinct-non-key',observed+`let unique=projected |> distinct();
-        let z=unique |> lookup_identity(unique.id,unique.kind,"title");z${ordered}`,/key|identity/);
+        let z=unique |> lookup_identity(unique.id,unique.kind,"title");z${ordered}`,rows=>{
+            sameKeys(readings)(rows);
+            for(const row of rows) assert.equal(row.title,key(row)===C?'Y':'X');
+        });
+    test('C36-mismatched-domain',observed+`let z=projected |> lookup_identity(projected.id,projected.t,"title");z${ordered}`,/identity|domain|key/);
     test('C25-project',`let z=labels |> project({id:labels.id,title:labels.title});z${ordered}`,titles,undefined,labels);
     test('C25-link',`${raw(latest)}let m=x |> connect(deny_none(labels));
         let z=m |> project({id:x.device_id,title:labels.title});z${ordered}`,titles,undefined,labels);
@@ -421,8 +468,8 @@ function suite(integration) {
     test('C31-visibility',projectSamples+'x |> project({gone:s.memory_usage})',/not an input|离开|投影/);
     test('C31-alias',`let rows=${samples}.as!(q);let z=rows |> project({kind:q.resource_kind,id:q.device_id});z${ordered}`,sameKeys(readings));
     for(const n of [110,111,500,501]) {
-        const result = n===110||n===500 ? sameKeys(readings) : n===111 ? /110/ : /500/;
-        test('C32-'+n,projectSamples+`x |> order_by(asc(x.t)) |> top(${n})`,result,n===500?'UseValue(ref=r.fetched_count)':'Table(data=r)');
+        const result = n<=500 ? sameKeys(readings) : /500/;
+        test('C32-'+n,projectSamples+`x |> order_by(asc(x.t)) |> top(${n})`,result,'Table(data=r)');
     }
 
     const subset='let e=from(ic::PON_DEVICE);let child=from(ic::PON_OLT);let hits=e |> filter(exists(child));let z=hits |> project({id:e.id});z'+ordered;
@@ -466,6 +513,8 @@ function suite(integration) {
     const pivot=observed+`let g=projected |> group_by({t:projected.t,k:projected.kind});let points=g |> project({t:g.t,k:g.k,n:count()});
         points |> pivot({index:$.t,columns:$.k,values:$.n,max_rows:5,max_columns:2})`;
     test('C27-cells',pivot,rows=>assert.equal(rows.length,5));
+    test('C27-ordered',pivot.replace('points |> pivot','points |> order_by(asc(points.t)) |> pivot'),rows=>assert.equal(rows.length,5));
+    test('C27-limited',pivot.replace('points |> pivot','points |> order_by(asc(points.t)) |> top(2) |> pivot'),/pivot cannot follow/);
     test('C27-budget',pivot.replace('max_columns:2','max_columns:1'),{runtime:/max_columns/});
     test('C27-row-budget',pivot.replace('max_rows:5','max_rows:4'),{runtime:/max_rows/});
     test('C27-terminal',pivot+' |> distinct()',/pivot is terminal/);

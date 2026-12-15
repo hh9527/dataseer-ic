@@ -28,15 +28,15 @@ try {
         CREATE TABLE FCSwitchDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
         INSERT INTO HuaweiStorageDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突存储',0,'x'),('s','存储',0,'x');
         INSERT INTO FCSwitchDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突 FC',0,'x'),('f','交换机',0,'x');
-        CREATE TABLE NetworkDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL);
-        INSERT INTO NetworkDeviceKPI VALUES ('a','t','2026-12-10T09:00:00.000Z',70),('a','t','2026-12-11T09:00:00.000Z',90),
+        CREATE TABLE NetworkDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
+        INSERT INTO NetworkDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES ('a','t','2026-12-10T09:00:00.000Z',70),('a','t','2026-12-11T09:00:00.000Z',90),
             ('a','t','2026-12-11T10:00:00.000Z',NULL),('missing','t','2026-12-10T09:00:00.000Z',100);
-        CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL);
-        INSERT INTO ServerDeviceKPI VALUES ('a','t','2026-12-11T09:00:00.000Z',80),('bad','t','2026-12-10T09:00:00.000Z',100);
-        CREATE TABLE StorageDeviceKPI(resId TEXT,ts TEXT,cpuusage REAL);
-        INSERT INTO StorageDeviceKPI VALUES ('s','2026-12-11T09:00:00.000Z',65),('f','2026-12-11T09:00:00.000Z',60),
+        CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
+        INSERT INTO ServerDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES ('a','t','2026-12-11T09:00:00.000Z',80),('bad','t','2026-12-10T09:00:00.000Z',100);
+        CREATE TABLE StorageDeviceKPI(resId TEXT,ts TEXT,cpuusage REAL,memoryusage REAL);
+        INSERT INTO StorageDeviceKPI(resId,ts,cpuusage) VALUES ('s','2026-12-11T09:00:00.000Z',65),('f','2026-12-11T09:00:00.000Z',60),
             ('z','2026-12-10T09:00:00.000Z',100);
-        CREATE TABLE PonDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL);
+        CREATE TABLE PonDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
         CREATE TABLE EntTerminalElement(resId TEXT PRIMARY KEY, accessDeviceId TEXT);
         INSERT INTO EntTerminalElement VALUES ('1','a'),('2','a'),('3','b'),('4','b'),('5','both'),('6','missing'),('7',NULL);
     `);
@@ -116,10 +116,8 @@ try {
             {kind:{tag:'Storage'},id:'s',name:'存储',u:65},
             {kind:{tag:'FcSwitch'},id:'f',name:'交换机',u:60}
         ]);
-        db.exec(`ALTER TABLE ServerDeviceKPI ADD COLUMN memUsage REAL;
-            UPDATE ServerDeviceKPI SET memUsage=95;
+        db.exec(`UPDATE ServerDeviceKPI SET memUsage=95;
             INSERT INTO ServerDeviceKPI VALUES ('bad','t','2026-12-12T09:00:00.000Z',90,NULL);
-            ALTER TABLE StorageDeviceKPI ADD COLUMN memoryusage REAL;
             UPDATE StorageDeviceKPI SET memoryusage=85;`);
         const memory=`
             let d=from_union!(ic::DeviceMemorySample,[ic::SERVER_KPI,ic::STORAGE_DEVICE_KPI]);
@@ -176,6 +174,17 @@ try {
         assert.equal(run(drill)[0].c,90);
         assert.deepEqual(run(drill.replace('asc(r.id)','desc(r.id)')), []);
         assert.throws(()=>run(samples.replace('ic::DeviceCpuSample::ALL', '[ic::NETWORK_BOARD_KPI]')), /concrete member/);
+        // The network device crosses each threshold at a different time.
+        db.exec(`UPDATE NetworkDeviceKPI SET memUsage=CASE WHEN cpuUsage=70 THEN 95 ELSE 20 END;
+            INSERT INTO PonDeviceKPI VALUES ('b','2026-12-11T09:00:00.000Z',91,96);`);
+        for (const symbol of ['ic::DeviceCpuSample','ic::DeviceMemorySample']) {
+            const joint=run(`let d=from_union!(${symbol},${symbol}::ALL);
+                let matches=d |> filter(deny_none(d.cpu_usage>ic::CpuUtilization(80) && d.memory_usage>ic::MemoryUtilization(80)));
+                let out=matches |> project({id:d.device_id,cpu:d.cpu_usage,mem:d.memory_usage});
+                out |> order_by(asc(out.id)) |> top(10)`);
+            assert.deepEqual(joint,[{id:'b',cpu:91,mem:96},{id:'bad',cpu:100,mem:95}]);
+        }
+        db.exec('DELETE FROM PonDeviceKPI');
         console.log('Polymorphic target uniqueness, ties, empty matches and cross-domain CPU sampling passed');
         db.exec(`ALTER TABLE EntPonElement ADD COLUMN parentOltResId TEXT;
             INSERT INTO EntPonElement(id,classification,parentOltResId) VALUES
