@@ -260,7 +260,7 @@ try {
         };answer tree! {Answer [Table(data=rows)]};`;
         assert.deepEqual(run(across).map(row=>row.id),['fc','n1','n2','pon','sv']);
         assert.throws(()=>compile(across.replace('id:grouped.device_id','id:grouped.device_id,n:count()')),
-            /count_distinct/);
+            /无法证明 count 的输入粒度/);
         db.exec("UPDATE EntNetworkElementView SET name='local' WHERE id='n1'");
         const byName=across.replace('src.resource_kind==ic::ResourceKind::NetworkDevice',
             'contains(src.name,"loc")');

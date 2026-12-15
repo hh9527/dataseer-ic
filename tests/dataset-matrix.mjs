@@ -508,6 +508,46 @@ function suite(integration) {
         let selected=projected |> filter(exists(best));selected |> truncate_per({k:selected.kind,id:selected.id},desc(selected.t),2) |> order_by(asc(selected.t)) |> top(4)`;
     test('C22-bounded',limitPer,rows=>assert.deepEqual(ages(rows),[1,2,4,5]));
     test('C22-negative',limitPer.replace('exists(best)','!exists(best)'),/partition count bound/);
+    const fixedKind='base.kind==ic::ResourceKind::Server';
+    const fixedId='base.id==ic::DeviceById("1")';
+    for(const [name,filters] of Object.entries({
+        fixed:`filter(${fixedKind} && ${fixedId})`,
+        split:`filter(${fixedId}) |> filter(${fixedKind})`,
+        negated:'filter(!(base.kind!=ic::ResourceKind::Server || base.id!=ic::DeviceById("1")))',
+    })) {
+        const subset=entitySide+`let picked=base |> ${filters};`;
+        test(`C22-${name}`,subset+'picked |> into_opt()',row=>assert.equal(key(row.value),A),emptyDisplay);
+        test(`C22-${name}-group`,subset+`let g=picked |> group_by({kind:picked.kind,id:picked.id});
+            g |> project({id:g.id,n:count()}) |> into_opt()`,row=>assert.equal(row.value.n,1),emptyDisplay);
+    }
+    const overlapping=`let a=from(ic::SERVER_DEVICE);let b=from(ic::SERVER_DEVICE);
+        let u=union_all!(ic::DeviceBase,[a,b]);let base=u |> project({id:u.device_id,kind:u.resource_kind});
+        let single=base |> filter(${fixedId} && ${fixedKind});`;
+    test('C22-overlap',overlapping+'single |> into_opt()',/proven result bound|至多一行/,emptyDisplay);
+    test('C22-overlap-count',overlapping+'single'+tally,count(2));
+    test('C22-overlap-distinct',overlapping+'single |> distinct() |> into_opt()',row=>assert.equal(key(row.value),A),emptyDisplay);
+    for(const [name,condition] of Object.entries({
+        partial:fixedId,
+        either:`${fixedKind} || ${fixedId}`,
+        several:`${fixedKind} && (${fixedId} || base.id==ic::DeviceById("2"))`,
+    })) {
+        test(`C22-${name}`,entitySide+`base |> filter(${condition}) |> into_opt()`,/proven result bound|至多一行/,emptyDisplay);
+    }
+    const ranked=observed+entitySide+'let best=base |> order_by(asc(base.id),asc(base.label)) |> top(2);';
+    const joined=ranked+'let j=projected |> connect(allow_none(best));';
+    const active=joined+`let mapped=j |> project({kind:projected.kind,id:projected.id,t:projected.t,w:best.label});
+        let picked=mapped |> filter(deny_none(mapped.w=="X" || mapped.w=="Y"));`;
+    const partitionRows=`selected |> truncate_per({k:selected.kind,id:selected.id},desc(selected.t),2)
+        |> order_by(asc(selected.t)) |> top(4)`;
+    const verifyPartition=rows=>assert.deepEqual(ages(rows),[1,2,4,5]);
+    test('C22-witness',active+'let selected=picked;'+partitionRows,verifyPartition);
+    test('C22-witness-hidden',joined+`let selected=j |> project({kind:projected.kind,id:projected.id,t:projected.t});`
+        +partitionRows,/partition count bound/);
+    test('C22-witness-optional',active.replace('deny_none','allow_none')+'let selected=picked;'+partitionRows,/partition count bound/);
+    const regroup=`let g=picked |> group_by({k:picked.kind,i:picked.id,time:picked.t});
+        let selected=g |> project({kind:g.k,id:g.i,t:g.time});`;
+    test('C22-regroup-left',active+regroup+partitionRows,verifyPartition);
+    test('C22-regroup-semi',ranked+'let picked=projected |> filter(exists(best));'+regroup+partitionRows,verifyPartition);
     const partition=observed+'projected |> truncate_per({kind:projected.kind},desc(projected.t),1) |> order_by(asc(projected.t)) |> top(10)';
     test('C23-counts',partition,rows=>assert.deepEqual(rows.map(r=>[r.partition_total_count,r.partition_fetched_count]),[[3,1],[2,1]]));
     const pivot=observed+`let g=projected |> group_by({t:projected.t,k:projected.kind});let points=g |> project({t:g.t,k:g.k,n:count()});

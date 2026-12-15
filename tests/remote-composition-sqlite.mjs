@@ -121,7 +121,7 @@ data alarm_names = query_remote! {
             assert.deepEqual(actual,run(filtered.replace('excluded',value)).values.r);
             assert.deepEqual(Object.keys(actual[0]),['n']);
         }
-        assert.throws(()=>run(filtered, undefined, 'data excluded="Server";'), /same business type/);
+        assert.throws(()=>run(filtered, undefined, 'data excluded="Server";'), /matching business types.*ic::ResourceKind.*String/);
         const selectedReadings = `
             let a=from(ic::SERVER_KPI).as!(k) |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(server);
             let rows=a |> project({id:server.id,ts:k.server_kpi_ts_raw});

@@ -109,7 +109,7 @@ try {
             [...hot,{dev_name:'D',fan_name:null,mem:90}]);
         assert.deepEqual(run(fans.replace('srv |> top_per','srv |> filter(is_some(k.server_memory_sample)) |> top_per')),
             [...hot,{dev_name:'B',fan_name:'F3',mem:99}]);
-        assert.throws(()=>run(fans.replace('ic::MemoryUtilization(80.0)','80.0')), /ic::MemoryUtilization and Float/);
+        assert.throws(()=>run(fans.replace('ic::MemoryUtilization(80.0)','80.0')), /ic::MemoryUtilization .*and Float/);
         assert.throws(()=>run(fans.replace('ic::MemoryUtilization','MemoryUtilization')), /ic::MemoryUtilization/);
         assert.deepEqual(run(`let f=from(ic::SERVER_FAN);
             let t=f |> truncate_per({s:f.unified_health_status},asc(f.server_fan_name),1);
@@ -185,7 +185,9 @@ matched |> truncate_per({device:matched.device},asc(matched.device),4)
         const unfiltered = partition.replace('joined |> filter(is_some(joined.ranked_device))','joined');
         for (const query of [partition,unfiltered.replace('connect(allow_none(ranked))','filter(exists(ranked))'),unfiltered.replace('connect(allow_none(ranked))','connect(deny_none(ranked))')]) {
             assert.equal(run(query).length, 3);
-            assert.throws(() => run(query.replace('top(20)','top(19)')), /truncate_per requires a final limit.*20/);
+            // The matched key is unique on both sides, so five devices yield at most five rows.
+            assert.equal(run(query.replace('top(20)','top(5)')).length, 3);
+            assert.throws(() => run(query.replace('top(20)','top(4)')), /truncate_per requires a final limit.*5\)/);
         }
         for (const query of [unfiltered, unfiltered.replace('connect(allow_none(ranked))','filter(!exists(ranked))'),
             partition.replace('is_some(joined.ranked_device)','is_some(joined.ranked_device) || is_none(joined.ranked_device)')]) {

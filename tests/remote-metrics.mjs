@@ -78,11 +78,17 @@ for (const dialect of ['Uql','Postgres','Sqlite']) {
                     DELETE FROM T_CURRENT_ALARM;
                     INSERT INTO T_CURRENT_ALARM VALUES (1,'a','t','${category}'),(2,'serial','t','${category}'),
                         (3,'dup','t','${category}'),(4,'a','other-tenant','${category}'),(5,'a','t','unknown');`);
-                const hits=run(`let a=from(ic::CURRENT_ALARM); let d=from(ic::${dataset});
-                    let hits=a |> connect(deny_none(ic::ALARM_MAIN_${dataset}),a,d);
-                    let g=hits |> group_by({id:d.id});let p=g |> project({id:g.id,n:count()});
+                const joined=`let a=from(ic::CURRENT_ALARM); let d=from(ic::${dataset});
+                    let hits=a |> connect(deny_none(ic::ALARM_MAIN_${dataset}),a,d);`;
+                const hits=run(joined+`let g=hits |> group_by({id:d.id});let p=g |> project({id:g.id,n:count()});
                     p |> order_by(asc(p.id)) |> top(10)`);
-                if(dataset==="COLLABORATION_DEVICE"){await assert.rejects(hits,/可能展开/); continue;}
+                if(dataset==='COLLABORATION_DEVICE') {
+                    // One serial can match several devices, once per device group.
+                    assert.deepEqual(await hits,['a','b','c','d'].map(id=>({id,n:1})));
+                    await assert.rejects(run(joined+`let g=hits |> group_by({});
+                        g |> project({n:count()}) |> top(1)`),/可能展开/);
+                    continue;
+                }
                 const rows=await hits;
                 assert.deepEqual(rows,[{id:'a',n:prefer?2:1}],dataset);
             }
