@@ -35,7 +35,7 @@ try {
     db.exec(`
         CREATE TABLE EntPonElement (
             id TEXT, classification TEXT, createTime INTEGER, alias TEXT, tenantId TEXT, manufactureDate TEXT,
-            name TEXT, ipAddress TEXT, productName TEXT, sn TEXT, unifiedStatus TEXT, manufacturer TEXT
+            name TEXT, ipAddress TEXT, mac TEXT, productName TEXT, sn TEXT, unifiedStatus TEXT, manufacturer TEXT
         );
         INSERT INTO EntPonElement (id, classification, tenantId, manufactureDate) VALUES
             ('olt', 'ne.category.olt', 'tenant-a', '2026-03-01'), ('onu', 'ne.category.pon.onu', 'tenant-a', NULL);
@@ -49,11 +49,9 @@ try {
         );
         INSERT INTO EntCollaborationElement (id, projectId, classification)
             VALUES ('device-a', 'project-a', 'Collaboration'), ('device-b', NULL, NULL);
-        CREATE TABLE HuaweiStorageDevice (id TEXT);
-        CREATE TABLE FCSwitchDevice (id TEXT);
+        CREATE TABLE HuaweiStorageDevice (id TEXT, deviceType TEXT, name TEXT);
         CREATE TABLE EnterpriseNetworkLTP (id TEXT);
-        INSERT INTO HuaweiStorageDevice VALUES ('olt');
-        INSERT INTO FCSwitchDevice VALUES ('olt');
+        INSERT INTO HuaweiStorageDevice VALUES ('olt','fcswitch','switch'),('disk','storage','disk');
         INSERT INTO EnterpriseNetworkLTP VALUES ('olt');
         CREATE TABLE EnterprisePhysicalLink (id TEXT, aNeResId TEXT, zNeResId TEXT, aPortDn TEXT, zPortDn TEXT);
         INSERT INTO EnterprisePhysicalLink VALUES ('a', 'olt', NULL, 'olt', NULL),
@@ -86,7 +84,7 @@ try {
     assert.deepEqual(query(collaboration + projectFilter('ic::CollaborationProjectId("project-a")'),
         ['project-a', false]), [{n:1}]);
     assert.throws(() => query(collaboration + projectFilter('"project-a"')), /Cannot compare/);
-    assert.deepEqual(query('let d = from_union!(ic::DeviceBase, [ic::CollaborationDevice::SOURCE]); ' +
+    assert.deepEqual(query('let d = from_union!(ic::AbstractDevice, [ic::CollaborationDevice::SOURCE]); ' +
         'let p = d |> project({id:d.device_id, cls:d.resource_class}); p |> order_by(asc(p.id)) |> top(5)'),
         [{id:'device-a', cls:'CollaborationTerminal'}, {id:'device-b', cls:null}]);
     assert.deepEqual(query('let o = from(ic::PonDevice::OLT); let k = from(ic::PonDeviceKpi::SOURCE); ' +
@@ -132,7 +130,7 @@ try {
 
     for (const [dataset, prefix] of [
         ['PonDevice::OLT', 'pon_device'], ['StorageDevice::SOURCE', 'storage_device'],
-        ['FcSwitch::SOURCE', 'fc_switch'], ['NetworkPort::SOURCE', 'network_port']
+        ['StorageDevice::FC_SWITCH', 'storage_device'], ['NetworkPort::SOURCE', 'network_port']
     ]) {
         const declarations = 'let l = from(ic::PhysicalLink::SOURCE); let p = from(ic::' + dataset + '); ';
         const suffix = ' |> project({id:l.physical_link_id}) |> order_by(asc(l.physical_link_id)) |> top(10)';
@@ -143,6 +141,17 @@ try {
         assert.deepEqual(z.map(row => row.id), ['both', 'z']);
         assert.deepEqual(both.map(row => row.id), [...new Set([...a, ...z].map(row => row.id))].sort());
     }
+
+    const fc = 'let f = from(ic::StorageDevice::FC_SWITCH); ';
+    const firstFc = ' |> order_by(asc(f.id)) |> top(10)';
+    // A base projection needs only the parent, even before an extension source exists.
+    assert.deepEqual(query(fc + 'f |> project({id:f.id,name:f.name})' + firstFc), [{id:'olt',name:'switch'}]);
+    db.exec(`CREATE TABLE FCSwitchDevice (id TEXT PRIMARY KEY, wwn TEXT, portNum INTEGER,
+        virtualFabricId TEXT, domainId TEXT, fabricWwn TEXT);
+        INSERT INTO FCSwitchDevice (id,wwn,portNum) VALUES ('olt','a',8),('disk','b',4);`);
+    assert.deepEqual(query(fc + 'f |> project({id:f.id,w:f.wwn,n:f.port_num})' + firstFc), [{id:'olt',w:'a',n:8}]);
+    assert.deepEqual(query(fc + 'f |> filter(deny_none(f.wwn == "a"))' + count,['a']), [{n:1}]);
+    assert.throws(()=>query('let d = from_union!(ic::AbstractDevice, [ic::StorageDevice::SOURCE, ic::StorageDevice::FC_SWITCH]); d'+count),/互斥/);
 
     const pon = bridge.model.datasets['ic::PonDevice::SOURCE'];
     assert.deepEqual(pon.members.id.capabilities.filters, ['Eq','Ne']);
@@ -216,7 +225,7 @@ try {
         'selected |> count_distinct(selected.role)'), [{count:2}]);
 
     const union = 'let a = from(ic::PonDevice::OLT); let b = from(ic::PonDevice::ONU); let c = from(ic::PonDevice::OLT); ' +
-        'let devices = union_all!(ic::DeviceBase, [a, b, c]); ' +
+        'let devices = union_all!(ic::AbstractDevice, [a, b, c]); ' +
         'let merged = devices |> project({role:devices.resource_class}); ';
     const prefilter = ' |> filter(merged.role == ic::ResourceClass::PonOlt)';
     const aggregate = ' |> group_by({}) |> project({n:count()})';

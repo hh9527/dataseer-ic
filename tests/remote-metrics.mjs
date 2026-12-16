@@ -6,13 +6,15 @@ import {openModel} from '../vendors/dari/packages/dari-model/src/telora-model.ts
 const db = new DatabaseSync(':memory:');
 const fixture=`CREATE TABLE EntNetworkElementView(id TEXT, manufacturer TEXT);
 INSERT INTO EntNetworkElementView VALUES ('1','a'),('2','a'),('3',''),('4',NULL);
-CREATE TABLE FCSwitchDevice AS SELECT * FROM EntNetworkElementView;
+CREATE TABLE HuaweiStorageDevice AS SELECT *, 'fcswitch' AS deviceType FROM EntNetworkElementView;
+CREATE TABLE FCSwitchDevice (id TEXT, wwn TEXT, portNum INTEGER, virtualFabricId TEXT, domainId TEXT, fabricWwn TEXT);
+INSERT INTO FCSwitchDevice (id,wwn) VALUES ('1','wwn1');
 CREATE TABLE EntTerminalElement AS SELECT id AS resId,manufacturer AS vendor FROM EntNetworkElementView;
 CREATE TABLE EntPonElement AS SELECT *, 'ne.category.olt' AS classification FROM EntNetworkElementView
  UNION ALL SELECT 'onu-'||id, manufacturer,'ne.category.pon.onu' FROM EntNetworkElementView;`;
 db.exec(fixture);
 const pg=process.env.PGLITE_MODULE ? new (await import(process.env.PGLITE_MODULE)).PGlite() : null;
-if(pg)await pg.exec(fixture.split('CREATE TABLE FCSwitchDevice')[0].replaceAll('EntNetworkElementView','"EntNetworkElementView"'));
+if(pg)await pg.exec(fixture.split('CREATE TABLE EntTerminalElement')[0].replace(/\b(?:EntNetworkElementView|HuaweiStorageDevice|FCSwitchDevice|deviceType|portNum|virtualFabricId|domainId|fabricWwn)\b/g,'"$&"'));
 
 for (const dialect of ['Uql','Postgres','Sqlite']) {
     const bridge=await openModel(process.argv[2],dialect);
@@ -36,6 +38,9 @@ for (const dialect of ['Uql','Postgres','Sqlite']) {
         return db.prepare(sql).all(...bindings).map(row=>({...row}));
     };
     try {
+        const fc=`let f=from(ic::StorageDevice::FC_SWITCH);
+            let p=f |> project({id:f.id,wwn:f.wwn});p |> order_by(asc(p.id)) |> top(1)`;
+        assert.deepEqual(await run(fc),[{id:'1',wwn:'wwn1'}]);
         const source='let d=from(ic::NetworkDevice::SOURCE);';
         const group='let g=d |> group_by({});';
         const metrics=source+group+'g |> project({r:ratio(count(d.manufacturer),count()),delta:difference(count(),count(d.manufacturer)),growth:growth_rate(count(),count(d.manufacturer))})';
@@ -52,7 +57,7 @@ for (const dialect of ['Uql','Postgres','Sqlite']) {
         const filtered=source+group+'g |> project({r:ratio(count_if(is_some(d.manufacturer)),count())})';
         assert.deepEqual(await run(filtered),[{r:0.75}]);
         if(dialect==='Sqlite'){
-            for(const dataset of ['NetworkDevice::SOURCE','FcSwitch::SOURCE','TerminalDevice::SOURCE','PonDevice::SOURCE','PonDevice::OLT','PonDevice::ONU']){
+            for(const dataset of ['NetworkDevice::SOURCE','StorageDevice::FC_SWITCH','TerminalDevice::SOURCE','PonDevice::SOURCE','PonDevice::OLT','PonDevice::ONU']){
                 const key=dataset==='TerminalDevice::SOURCE'?'vendor':'manufacturer';
                 const factor=dataset==='PonDevice::SOURCE'?2:1;
                 const rows=await run(`let d=from(ic::${dataset}); let g=d |> group_by({m:allow_none(d.${key})});
@@ -61,6 +66,7 @@ for (const dialect of ['Uql','Postgres','Sqlite']) {
             }
         }
         if(dialect==='Sqlite'){
+            db.exec('DROP TABLE FCSwitchDevice');
             db.exec('SAVEPOINT alarm_cases');
             db.exec('CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, MEDN TEXT, TENANTID TEXT, MECATEGORY TEXT)');
             const targets=[
@@ -68,13 +74,14 @@ for (const dialect of ['Uql','Postgres','Sqlite']) {
                 ['ServerDevice::SOURCE','SERVER_DEVICE','PhysicalServerView','PhysicalServer',true],
                 ['StorageDevice::SOURCE','STORAGE_DEVICE','HuaweiStorageDevice','HuaweiStorageDevice',true],
                 ['PonDevice::SOURCE','PON_DEVICE','EntPonElement','EntPonElement',false],
-                ['FcSwitch::SOURCE','FC_SWITCH','FCSwitchDevice','FCSwitchDevice',false],
+                ['StorageDevice::FC_SWITCH','STORAGE_DEVICE','HuaweiStorageDevice','FCSwitchDevice',false],
                 ['CollaborationDevice::SOURCE','COLLABORATION_DEVICE','EntCollaborationElement','CollaborationElement',false]
             ];
             for(const [dataset,relation,table,category,prefer] of targets){
                 db.exec(`DROP TABLE IF EXISTS ${table};
                     CREATE TABLE ${table}(id TEXT,sn TEXT,tenantId TEXT);
                     INSERT INTO ${table} VALUES ('a','serial','t'),('b','a','t'),('c','dup','t'),('d','dup','t'),('a','serial','other');
+                    ALTER TABLE ${table} ADD COLUMN deviceType TEXT DEFAULT 'fcswitch';
                     DELETE FROM T_CURRENT_ALARM;
                     INSERT INTO T_CURRENT_ALARM VALUES (1,'a','t','${category}'),(2,'serial','t','${category}'),
                         (3,'dup','t','${category}'),(4,'a','other-tenant','${category}'),(5,'a','t','unknown');`);

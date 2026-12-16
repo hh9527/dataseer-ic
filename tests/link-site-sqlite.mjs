@@ -26,10 +26,8 @@ try {
         INSERT INTO PhysicalServerView VALUES ('sv',NULL,'b');
         CREATE TABLE EntPonElement(id TEXT, projectId TEXT, refParentSubnet TEXT);
         INSERT INTO EntPonElement VALUES ('pon','a',NULL);
-        CREATE TABLE FCSwitchDevice(id TEXT, projectId TEXT, parentResId TEXT);
-        INSERT INTO FCSwitchDevice VALUES ('fc','c',NULL);
-        CREATE TABLE HuaweiStorageDevice(id TEXT, projectId TEXT, parentResId TEXT);
-        INSERT INTO HuaweiStorageDevice VALUES ('disk',NULL,'c');
+        CREATE TABLE HuaweiStorageDevice(id TEXT, projectId TEXT, parentResId TEXT, deviceType TEXT);
+        INSERT INTO HuaweiStorageDevice VALUES ('disk',NULL,'c',NULL),('fc','c',NULL,'fcswitch');
         ALTER TABLE EntPonElement ADD COLUMN classification TEXT;
         UPDATE EntPonElement SET classification='ne.category.olt';
         INSERT INTO EntPonElement(id,classification) VALUES ('onu','ne.category.pon.onu'),('spl','ne.category.pon.spl');
@@ -47,7 +45,7 @@ try {
           ('unknown','shared','fc','sv',1),
           ('null','shared','n2','pon',NULL);
     `);
-    for(const table of ['EntNetworkElementView','PhysicalServerView','HuaweiStorageDevice','EntPonElement','FCSwitchDevice']){
+    for(const table of ['EntNetworkElementView','PhysicalServerView','HuaweiStorageDevice','EntPonElement']){
         db.exec(`ALTER TABLE ${table} ADD COLUMN tenantId TEXT DEFAULT 'alarm-tenant';
             ALTER TABLE ${table} ADD COLUMN sn TEXT;`);
     }
@@ -107,7 +105,7 @@ try {
         const alarmCount = (body, deviceKeys='kind:d.resource_kind, key:d.device_id') => run(`
           data rows=query_remote! {
             let a=from(ic::CurrentAlarm::SOURCE);
-            let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
+            let d=from_union!(ic::AbstractDevice,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
             let devices=d |> project({${deviceKeys}});
             ${body}
             matched |> group_by({}) |> project({n:count()})
@@ -121,9 +119,12 @@ try {
             let matched=grouped |> project({id:grouped.device_id,n:count_distinct(event.alarm_csn)});
         `),3);
         assert.equal(alarmCount(matchDevices.replace('exists(', '!exists(')),4);
-        assert.throws(()=>alarmCount(matchDevices,'key:d.device_id'),/完整身份/);
+        assert.equal(alarmCount(matchDevices,'key:d.device_id'),2);
         for(const op of ['filter(exists(devices))','connect(deny_none(devices))']){
             assert.equal(alarmCount(`let matched=a |> ${op};`),2);
+            assert.equal(alarmCount(`let g=a |> group_by({owner:deny_none(a.main_device_id)});
+                let refs=g |> project({id:g.owner,n:count()});
+                let matched=refs |> ${op};`, 'key:d.device_id'),2);
             assert.equal(alarmCount(`let refs=a |> project({tag:a.resource_kind, owner:deny_none(a.main_device_id)});
                 let matched=refs |> ${op};`),2);
             assert.equal(alarmCount(`let g=a |> group_by(deny_none({tag:a.resource_kind,owner:a.main_device_id}));
@@ -132,6 +133,15 @@ try {
         }
         assert.equal(alarmCount('let matched=a |> connect(allow_none(devices));'),6);
         assert.equal(alarmCount('let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,d.resource_kind != ic::ResourceKind::Storage));'),2);
+        db.exec(`INSERT INTO T_CURRENT_ALARM(CSN,MEDN,TENANTID,MECATEGORY) VALUES
+            (7,'n1','alarm-tenant','system'),(8,'n1','alarm-tenant','SystemService')`);
+        assert.deepEqual(run(`data rows=query_remote! {
+            let a=from(ic::CurrentAlarm::SOURCE);
+            let systems=a |> filter(deny_none(a.resource_kind == ic::ResourceKind::System));
+            let g=systems |> group_by({kind:deny_none(a.resource_kind)});
+            g |> project({kind:g.kind,n:count(),matched:count(a.main_device_id)})
+        };answer tree! {Answer [Table(data=rows)]};`),[{kind:{tag:'System'},n:2,matched:0}]);
+        db.exec('DELETE FROM T_CURRENT_ALARM WHERE CSN IN (7,8)');
         const atSite=`let site=from(ic::Site::SOURCE);
             let matched=a |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,d,a,
                 exists(ic::DEVICE_BELONGS_TO_SITE,d,site,deny_none(site.site_name=="同名"))));`;
@@ -142,7 +152,7 @@ try {
         db.exec(`INSERT INTO T_CURRENT_ALARM(CSN,MEDN,TENANTID,MECATEGORY)
             VALUES(7,'n1','alarm-tenant','NetworkElement')`);
         const perDevice = `data rows=query_remote! {
-            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);
             let joined=d |> connect(allow_none(ic::DEVICE_HAS_MAIN_ALARM)).as!(event);
             let g=joined |> group_by(d);
             let out=g |> project({id:g.device_id,n:count(event.alarm_csn)});
@@ -165,7 +175,7 @@ try {
         const events = (body, key='a.alarm_csn') => run(`
           data rows=query_remote! {
             let a=from(ic::CurrentAlarm::SOURCE);
-            let d=from_union!(ic::DeviceBase,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
+            let d=from_union!(ic::AbstractDevice,[ic::NetworkDevice::SOURCE,ic::ServerDevice::SOURCE]);
             ${body}
             let rows=matched |> project({csn:${key}});
             rows |> order_by(asc(rows.csn)) |> top(20)
@@ -217,12 +227,12 @@ try {
         assert.deepEqual(run(byIdentity),run(byIdentity.replace("id:g.owner","id:g.owner.id")));
         const graph={datasets:{physical_link:{},current_alarm:{}},relations:{},types:{},tools:{},items:[],
             abstractDatasetUnions:integration.checker.abstractDatasetUnions};
-        const alarmRoute=routePoints(graph,{from:'datasets/current_alarm',to:'ic::DeviceBase::ALL'}).paths[0];
+        const alarmRoute=routePoints(graph,{from:'datasets/current_alarm',to:'ic::AbstractDevice::ALL'}).paths[0];
         assert.deepEqual(alarmRoute.edges.map(edge=>edge.relation),['ic::DEVICE_HAS_MAIN_ALARM']);
-        for(const id of ['datasets/current_alarm','ic::DeviceBase::ALL','ic::DEVICE_HAS_MAIN_ALARM']){
+        for(const id of ['datasets/current_alarm','ic::AbstractDevice::ALL','ic::DEVICE_HAS_MAIN_ALARM']){
             assert.match(renderInfo({}, {data:readPoints(graph,{ids:[id]})})[0].text,/ic::DEVICE_HAS_MAIN_ALARM/);
         }
-        const route=routePoints(graph,{from:'datasets/physical_link',to:'ic::DeviceBase::ALL'}).paths[0];
+        const route=routePoints(graph,{from:'datasets/physical_link',to:'ic::AbstractDevice::ALL'}).paths[0];
         assert.equal(route.edges.length,1);
         assert.equal(route.edges[0].relation,'ic::DEVICE_ATTACHED_LINK');
         assert.deepEqual(route.edges[0].cardinality,{from:'Many0',to:'Many0'});
@@ -230,7 +240,7 @@ try {
         assert.match(info,/两端设备/);
         assert.match(info,/connect\(deny_none\(ic::DEVICE_ATTACHED_LINK\)/);
         const endpoints=`data rows=query_remote! {
-            let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);
             let l=from(ic::PhysicalLink::SOURCE);
             let n=from(ic::NetworkDevice::SOURCE);
             let hits=d |> filter(exists(ic::DEVICE_ATTACHED_LINK,d,l,
@@ -253,7 +263,7 @@ try {
                 |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(l)`);
         assert.deepEqual(run(chain).map(row=>row.id),['n1','n2','pon']);
         const across=`data rows=query_remote! {
-            let src=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);
+            let src=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);
             let local=src |> filter(src.resource_kind==ic::ResourceKind::NetworkDevice);
             let links=local |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(link);
             let peers=links |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(peer);
@@ -306,18 +316,18 @@ try {
         assert.equal(ids.filter(id=>id==='pon').length,3);
         assert.ok(!ids.includes('other'));
         assert.equal(ids.filter(id=>id==='spl').length,1);
-        const managed=expanded.replace('DeviceBase::ALL','DeviceBase::MANAGED');
+        const managed=expanded.replace('AbstractDevice::ALL','AbstractDevice::MANAGED');
         assert.deepEqual(run(managed).map(row=>row.id),ids.filter(id=>id!=='spl'));
-        assert.deepEqual(run(expanded.replace('ic::DeviceBase::ALL','[ic::PonDevice::OLT,ic::PonDevice::ONU]')).map(row=>row.id),
+        assert.deepEqual(run(expanded.replace('ic::AbstractDevice::ALL','[ic::PonDevice::OLT,ic::PonDevice::ONU]')).map(row=>row.id),
             ids.filter(id=>id==='pon'||id==='onu'));
-        const classes=expanded.replace('ic::DeviceBase::ALL','[ic::PonDevice::SOURCE]').replace('id:d.device_id','id:d.device_id,kind:d.resource_class');
+        const classes=expanded.replace('ic::AbstractDevice::ALL','[ic::PonDevice::SOURCE]').replace('id:d.device_id','id:d.device_id,kind:d.resource_class');
         assert.deepEqual(Object.fromEntries(run(classes).map(row=>[row.id,row.kind.tag])),{pon:'PonOlt',onu:'PonOnu',spl:'PonSplitter'});
         assert.throws(()=>compile(expanded.replace('deny_none','allow_none')), /requires deny_none/);
         const branches=`data rows=query_remote! {
             let l=from(ic::PhysicalLink::SOURCE);
             let a=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_DEVICE)).as!(network);
             let b=l |> connect(deny_none(ic::PHYSICAL_LINK_ATTACHED_SERVER)).as!(server);
-            let devices=union_all!(ic::DeviceBase,[a,b]);
+            let devices=union_all!(ic::AbstractDevice,[a,b]);
             let rows=devices |> project({id:devices.device_id});
             rows |> order_by(asc(rows.id)) |> top(100)
         };answer tree! {Answer [Table(data=rows)]};`;
@@ -332,7 +342,7 @@ try {
             /ic::PhysicalLink::SOURCE cannot align/.test(error.message)&&!error.message.includes('cast_as'));
         const match='exists(ic::DEVICE_ATTACHED_LINK,d,l,deny_none(l.physical_link_status == ic::PhysicalLinkStatus::Fault))';
         const count=(step,root='d')=>run(`data rows=query_remote! {
-            let d=from_union!(ic::DeviceBase,ic::DeviceBase::MANAGED);
+            let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::MANAGED);
             let l=from(ic::PhysicalLink::SOURCE);
             let selected=${root} |> ${step};
             let g=selected |> group_by({});
@@ -388,7 +398,7 @@ try {
             .map(item=>item.text).join('\n');
         assert.match(traitInfo,/count\(d.fans\)/);
         assert.match(traitInfo,/count\(d.power_supplies\)/);
-        const constraints='ic::DeviceBase + ic::WithFan + ic::WithPower';
+        const constraints='ic::AbstractDevice + ic::WithFan + ic::WithPower';
         const components=source=>`data rows=query_remote! {
             ${source}
             let o=d |> project({id:d.device_id,fans:count(d.fans),psu:count(d.power_supplies)});
@@ -398,9 +408,9 @@ try {
         const combined=components(`let a=from(ic::ServerDevice::SOURCE);let b=from(ic::StorageDevice::SOURCE);
             let d=union_all!(${constraints},[a,b]);`);
         for(const query of [directComponents,combined]){
-            assert.deepEqual(run(query),[{id:'disk',fans:1,psu:0},{id:'sv',fans:2,psu:3}]);
+            assert.deepEqual(run(query),[{id:'disk',fans:1,psu:0},{id:'fc',fans:0,psu:0},{id:'sv',fans:2,psu:3}]);
             const fanOnly=query.replace(' + ic::WithPower','').replace(',psu:count(d.power_supplies)','');
-            assert.deepEqual(run(fanOnly),[{id:'disk',fans:1},{id:'sv',fans:2}]);
+            assert.deepEqual(run(fanOnly),[{id:'disk',fans:1},{id:'fc',fans:0},{id:'sv',fans:2}]);
             assert.throws(()=>compile(query.replace(' + ic::WithPower','')),/power_supplies.*ic::WithPower/);
             assert.throws(()=>compile(query.replace('ic::WithPower','ic::WithFan')),/Duplicate union constraint/);
         }
@@ -408,7 +418,7 @@ try {
         for(const query of [directComponents,combined]){
             const mixed=query.replace(constraints,optional).replace('ic::ServerDevice::SOURCE','ic::NetworkDevice::SOURCE');
             assert.deepEqual(run(mixed),[
-                {id:'disk',fans:1,psu:0}, {id:'n1',fans:1,psu:1},
+                {id:'disk',fans:1,psu:0},{id:'fc',fans:0,psu:0}, {id:'n1',fans:1,psu:1},
                 {id:'n2',fans:0,psu:0}, {id:'unknown',fans:0,psu:0}
             ]);
             assert.throws(()=>compile(mixed.replace('?ic::WithPower','?ic::WithTypo')),/未发布能力 ic::WithTypo/);
@@ -416,16 +426,20 @@ try {
             assert.equal(rows.type.inner.fields.psu.kind,'option');
             assert.equal(rows.type.inner.fields.fans.name,'Int');
         }
-        const partial=directComponents.replace('ic::StorageDevice::SOURCE','ic::FcSwitch::SOURCE');
+        for(const query of [directComponents,combined]){
+            const subset=query.replace('ic::StorageDevice::SOURCE','ic::StorageDevice::FC_SWITCH');
+            assert.deepEqual(run(subset),[{id:'fc',fans:0,psu:0},{id:'sv',fans:2,psu:3}]);
+        }
+        const partial=directComponents.replace('ic::StorageDevice::SOURCE','ic::CollaborationDevice::SOURCE');
         assert.deepEqual(run(partial),[{id:'sv',fans:2,psu:3}]);
         assert.throws(()=>compile(partial.replace('ic::ServerDevice::SOURCE','ic::PonDevice::SOURCE')),/候选列表.*ic::WithFan.*ic::WithPower/);
-        const strict=combined.replace('ic::StorageDevice::SOURCE','ic::FcSwitch::SOURCE');
-        assert.throws(()=>compile(strict),/ic::FcSwitch::SOURCE.*ic::WithFan.*ic::WithPower/);
-        assert.throws(()=>compile(strict.replace('ic::WithPower','?ic::WithPower')),/ic::FcSwitch::SOURCE.*ic::WithFan/);
+        const strict=combined.replace('ic::StorageDevice::SOURCE','ic::CollaborationDevice::SOURCE');
+        assert.throws(()=>compile(strict),/ic::CollaborationDevice::SOURCE.*ic::WithFan.*ic::WithPower/);
+        assert.throws(()=>compile(strict.replace('ic::WithPower','?ic::WithPower')),/ic::CollaborationDevice::SOURCE.*ic::WithFan/);
         const symbols=new Map(Object.values(integration.checker.datasets).map(d=>[d.id,d.symbol]));
         for(const scope of ['ALL','MANAGED']){
-            const query=directComponents.replace('[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE]','ic::DeviceBase::'+scope);
-            const scopeName='ic::DeviceBase::'+scope;
+            const query=directComponents.replace('[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE]','ic::AbstractDevice::'+scope);
+            const scopeName='ic::AbstractDevice::'+scope;
             const members=graph.abstractDatasetUnions.get(scopeName).datasets.map(id=>symbols.get(id));
             const expanded=query.replace(scopeName,'['+members.join(',')+']');
             for(const target of [constraints,optional,constraints.replace('ic::WithPower','?ic::WithPower')]){

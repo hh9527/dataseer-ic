@@ -27,12 +27,11 @@ function verify(question, body, sql, params = []) {
     console.log(question, rows.length);
     return rows;
 }
-const devices = 'let d=from_union!(ic::DeviceBase,ic::DeviceBase::MANAGED);';
+const devices = 'let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::MANAGED);';
 const inventory = (ponFilter) => `
     SELECT id,tenantId,projectId,unifiedStatus FROM EntNetworkElementView UNION ALL
     SELECT id,tenantId,projectId,unifiedStatus FROM PhysicalServerView UNION ALL
     SELECT id,tenantId,projectId,unifiedStatus FROM HuaweiStorageDevice UNION ALL
-    SELECT id,tenantId,projectId,unifiedStatus FROM FCSwitchDevice UNION ALL
     SELECT id,tenantId,projectId,unifiedStatus FROM EntPonElement
         ${ponFilter} UNION ALL
     SELECT id,tenantId,projectId,unifiedStatus FROM EntCollaborationElement`;
@@ -53,7 +52,7 @@ try {
         WITH d AS (${sources})
         SELECT t.REL_TENANT_ID AS id,t.TENANT_NAME AS name,count(d.id) AS n
         FROM V_TENANT t LEFT JOIN d ON d.tenantId=t.REL_TENANT_ID GROUP BY t.REL_TENANT_ID ORDER BY 1`;
-    const tenants = verify('D5-021', 'let d=from_union!(ic::DeviceBase,ic::DeviceBase::ALL);'+tenantCounts,
+    const tenants = verify('D5-021', 'let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);'+tenantCounts,
         tenantSql(inventory('')));
     verify('managed devices by tenant',devices+tenantCounts,tenantSql(subjects));
     assert.ok(tenants.some(t=>t.n===0),'D5-021 requires an empty tenant');
@@ -89,8 +88,7 @@ try {
         o |> order_by(asc(o.id)) |> top(110)`,`
         WITH d AS (
             SELECT id,projectId FROM EntNetworkElementView UNION ALL SELECT id,projectId FROM PhysicalServerView UNION ALL
-            SELECT id,projectId FROM EntPonElement UNION ALL SELECT id,projectId FROM HuaweiStorageDevice UNION ALL
-            SELECT id,projectId FROM FCSwitchDevice
+            SELECT id,projectId FROM EntPonElement UNION ALL SELECT id,projectId FROM HuaweiStorageDevice
         ) SELECT s.SITE_ID AS id,s.NAME AS name,count(DISTINCT l.id) AS n FROM EnterprisePhysicalLink l
         JOIN d ON d.id IN (l.aNeResId,l.zNeResId) JOIN V_SITE s ON s.SITE_ID=d.projectId
         WHERE l.linkStatus IN (2,3,4) GROUP BY s.SITE_ID ORDER BY 1`);

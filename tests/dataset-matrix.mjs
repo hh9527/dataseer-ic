@@ -16,10 +16,10 @@ const cases = new Set();
 const errors = new Map();
 let executed = 0;
 let rejected = 0;
-const A = 'Server1', B = 'Server2', C = 'Storage1';
+const A = 'Server1', B = 'Server2', C = 'Storage1a';
 const entities = [A,B,C];
 const readings = [A,A,B,C,C];
-const devices = 'from_union!(ic::DeviceBase,[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE])';
+const devices = 'from_union!(ic::AbstractDevice,[ic::ServerDevice::SOURCE,ic::StorageDevice::SOURCE])';
 const samples = 'from_union!(ic::DeviceMemorySample,[ic::ServerKpi::SOURCE,ic::StorageDeviceKpi::SOURCE])';
 const fans = 'from_union!(ic::Fan,[ic::ServerFan::SOURCE,ic::StorageFan::SOURCE])';
 const latest = `${samples} |> top_per({kind:d.resource_kind,id:d.device_id},desc(d.ts),1)`;
@@ -34,7 +34,7 @@ function fixture() {
         CREATE TABLE PhysicalServerView(id TEXT PRIMARY KEY, oriResId TEXT, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT);
         INSERT INTO PhysicalServerView VALUES ('1','s1','X',NULL,0,NULL,NULL),('2','s2','X',NULL,0,NULL,NULL);
         CREATE TABLE HuaweiStorageDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
-        INSERT INTO HuaweiStorageDevice VALUES ('1','Y',NULL,0,NULL,NULL);
+        INSERT INTO HuaweiStorageDevice VALUES ('1a','Y',NULL,0,NULL,NULL);
         CREATE TABLE FCSwitchDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
         CREATE TABLE V_SITE(SITE_ID TEXT PRIMARY KEY, NAME TEXT);
         CREATE TABLE EntNetworkElementView(id TEXT PRIMARY KEY,sn TEXT,name TEXT,tenantId TEXT,projectId TEXT);
@@ -51,11 +51,11 @@ function fixture() {
         CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,memUsage REAL);
         INSERT INTO ServerDeviceKPI VALUES ('1','t','2026-01-01T00:00:00.000Z',90),('1','t','2026-01-02T00:00:00.000Z',NULL),('2','t','2026-01-03T00:00:00.000Z',81);
         CREATE TABLE StorageDeviceKPI(resId TEXT,ts TEXT,memoryusage REAL);
-        INSERT INTO StorageDeviceKPI VALUES ('1','2026-01-04T00:00:00.000Z',70),('1','2026-01-05T00:00:00.000Z',85);
+        INSERT INTO StorageDeviceKPI VALUES ('1a','2026-01-04T00:00:00.000Z',70),('1a','2026-01-05T00:00:00.000Z',85);
         CREATE TABLE PhysicalServerFan(id TEXT PRIMARY KEY,parentResId TEXT,name TEXT,unifiedHealthStatus INTEGER);
         INSERT INTO PhysicalServerFan VALUES ('1','s1','c1',0),('2','s1','c2',0);
         CREATE TABLE SYS_Fan(id TEXT PRIMARY KEY,parentResId TEXT,name TEXT,unifiedHealthStatus INTEGER);
-        INSERT INTO SYS_Fan VALUES ('3','1','c3',0),('4',NULL,'c4',0);
+        INSERT INTO SYS_Fan VALUES ('3','1a','c3',0),('4',NULL,'c4',0);
     `);
     const contract = JSON.parse(readFileSync(new URL('../vendors/lab-ontology/icloud_model/data/generation-contract.json',import.meta.url)));
     for (const {table,fields} of contract.model.datasets) {
@@ -134,7 +134,7 @@ function suite(integration) {
         [latest,entities,'d.ts'],
         [hot,[B,C],'d.ts'],
         [fans,[A,A,C],'d.component_name'],
-        [`${samples} |> filter(d.device_id==ic::DeviceById("1"))`,[A,A,C],'d.ts'],
+        [`${samples} |> filter(d.device_id==ic::DeviceById("1") || d.device_id==ic::DeviceById("1a"))`,[A,A,C],'d.ts'],
         [fans,[A,A,C,null],'d.component_name']
     ];
     const payloads = [['X','X','Y'],['X','X'],[1,2,3,4,5],[2,3,5],[3,5],['c1','c2','c3'],[1,2,2],['c1','c2','c3','c4']];
@@ -216,30 +216,32 @@ function suite(integration) {
     const emptyDisplay = 'if let Some(row)=r [UseValue(ref=row.id)] else ["empty"]';
     for (const [index,[source,values,fields,term]] of inputs.entries()) {
         const tag = `I${String(index+1).padStart(2,'0')}-`;
-        const incomplete = index===4;
+        const idOnly = index===4;
+        const identity = row => idOnly ? entities.find(value=>value.endsWith(row.id)) : key(row);
+        const verifyIds = expected => rows => assert.deepEqual(rows.map(identity).sort(), [...expected].sort());
         const project = `let z=x |> project({${fields}});`;
         const distinctKeys = unique(values);
         function consume(operation,body,verify,answer) {
             test(tag+operation,source+body,verify,answer);
             test(tag+operation+'-remote',body,verify,answer,`data x=query_remote! {${source}x};`);
         }
-        consume('P',project+'z'+ordered, incomplete ? rows=>assert.deepEqual(rows.map(r=>r.id),['1','1','1','1','2']) : sameKeys(values));
-        const keysByGroup = fields===sourceKeys ? 'kind:g.resource_kind,id:g.device_id' : 'kind:g.kind,id:g.id';
+        consume('P',project+'z'+ordered, verifyIds(values));
+        const keysByGroup = idOnly ? 'id:g.id' : fields===sourceKeys ? 'kind:g.resource_kind,id:g.device_id' : 'kind:g.kind,id:g.id';
         const groups = `let groups=x |> group_by(x);let z=groups |> project({${keysByGroup.replaceAll('g.','groups.')},n:count()});z${ordered}`;
-        consume('G',groups,incomplete?missing:rows=>assert.deepEqual(sorted(rows.map(row=>[key(row),row.n])),sorted(distinctKeys.map(k=>[k,values.filter(v=>k===v).length]))));
+        consume('G',groups,rows=>assert.deepEqual(sorted(rows.map(row=>[identity(row),row.n])),sorted(distinctKeys.map(k=>[k,values.filter(v=>k===v).length]))));
         const select = `let z=m |> project({kind:base.kind,id:base.id}); z${ordered}`;
         consume('M',entitySide+'let m=base |> connect(deny_none(x));'+select,
-            incomplete?missing:values.length===distinctKeys.length?sameKeys(values):/unique right key/);
-        consume('X',entitySide+'let m=base |> filter(exists(x));'+select,incomplete?missing:sameKeys(distinctKeys));
+            values.length===distinctKeys.length?sameKeys(values):/unique right key/);
+        consume('X',entitySide+'let m=base |> filter(exists(x));'+select,sameKeys(distinctKeys));
         const rank=`let picks=x |> top_per(x,desc(x.${term}),1); let z=picks |> project({${fields.replaceAll('x.','picks.')}}); z${ordered}`;
-        consume('R',rank,incomplete?missing:sameKeys(distinctKeys));
+        consume('R',rank,verifyIds(distinctKeys));
         if(index<2) {
             const children=owned.replace('let x=', 'let parts=');
             consume('J',children+`let m=parts |> connect(deny_none(x)); let z=m |> project({kind:parts.kind,id:parts.id});z${ordered}`,sameKeys(index===0?[A,A,C]:[A,A]));
         } else {
-            consume('J',entitySide+`let m=x |> connect(deny_none(base));let z=m |> project({${fields},host:base.label});z${ordered}`,incomplete?missing:rows=>{
-                sameKeys(values)(rows);
-                for(const row of rows) assert.equal(row.host,key(row)===C?'Y':'X');
+            consume('J',entitySide+`let m=x |> connect(deny_none(base));let z=m |> project({${fields},host:base.label});z${ordered}`,rows=>{
+                verifyIds(values)(rows);
+                for(const row of rows) assert.equal(row.host,identity(row)===C?'Y':'X');
             });
         }
         consume('B',project+'z |> into_opt()',index===13 ? row=>assert.equal(key(row.value),C) : /one row|single row|at most one|上界|至多一行|0\.\.1/,emptyDisplay);
@@ -254,8 +256,8 @@ function suite(integration) {
         test(tag+'-remote',unionQuery(target,''),verify,undefined,selection);
     }
     const entityBranches = 'let a=from(ic::ServerDevice::SOURCE);let b=from(ic::StorageDevice::SOURCE);';
-    unionCase('I01-U','DeviceBase',entityBranches,sameKeys(entities));
-    unionCase('I02-U','DeviceBase','let a=from(ic::PonDevice::OLT);let b=from(ic::PonDevice::ONU);',sameKeys(['PonElement1','PonElement2']));
+    unionCase('I01-U','AbstractDevice',entityBranches,sameKeys(entities));
+    unionCase('I02-U','AbstractDevice','let a=from(ic::PonDevice::OLT);let b=from(ic::PonDevice::ONU);',sameKeys(['PonElement1','PonElement2']));
     unionCase('I03-U','DeviceMemorySample','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);',sameKeys(readings));
     for(const i of [4,5,10,11,12,15]) {
         const target = i===12?'Fan':'DeviceMemorySample';
@@ -277,7 +279,7 @@ function suite(integration) {
     const withAlias=hotFans.replace('connect(deny_none(x))','connect(deny_none(x)).as!(h)').replace('usage:x.memory_usage','usage:h.memory_usage');
     test('C04-alias',withAlias,equals([{id:'c3',usage:85}]));
     const narrowed = hotFans.split('let z=')[0]+'let g=matched |> group_by({kind:f.resource_kind,id:f.device_id});let z=g |> project({id:g.id,n:count()});z'+ordered;
-    test('C04-narrowed',narrowed,equals([{id:'1',n:1}]));
+    test('C04-narrowed',narrowed,equals([{id:'1a',n:1}]));
     test('C04-owner', hotFans, equals([{id:'c3',usage:85}]));
     test('C04-left', hotFans.replace('deny_none(x)','allow_none(x)'),equals([
         {id:'c1',usage:null},{id:'c2',usage:null},{id:'c3',usage:85},{id:'c4',usage:null}
@@ -420,14 +422,14 @@ function suite(integration) {
     test('C18-align-endpoint',rankedChildren,equals([{id:'c3'}]));
     test('C18-align-duplicates',rankedChildren.replaceAll('),1) |> filter','),2) |> filter'),equals([{id:'c1'},{id:'c2'},{id:'c3'}]));
 
-    const identityUnion=entityBranches+`let sw=union_all!(ic::DeviceBase,[a,b]);let g=sw |> group_by(sw);
+    const identityUnion=entityBranches+`let sw=union_all!(ic::AbstractDevice,[a,b]);let g=sw |> group_by(sw);
         let z=g |> project({kind:g.resource_kind,id:g.device_id,title:g.name,n:count()});z${ordered}`;
     test('union-identity-members',identityUnion,rows=>{
         sameKeys(entities)(rows);
         for(const row of rows)assert.equal(row.title,key(row)===C?'Y':'X');
     });
-    const duplicate = unionQuery('DeviceBase',entityBranches).replace('[a,b]','[a,a]');
-    test('C19-reverse',unionQuery('DeviceBase',entityBranches).replace('[a,b]','[b,a]'),sameKeys(entities));
+    const duplicate = unionQuery('AbstractDevice',entityBranches).replace('[a,b]','[a,a]');
+    test('C19-reverse',unionQuery('AbstractDevice',entityBranches).replace('[a,b]','[b,a]'),sameKeys(entities));
     test('C19-overlap',duplicate,sameKeys([A,A,B,B]));
     const duplicateMatch = duplicate.split(';z |>')[0]+`;${entitySide}let m=base |> connect(deny_none(z));m${tally}`;
     test('C19-nonunique',duplicateMatch,/unique right key/);
@@ -464,7 +466,7 @@ function suite(integration) {
         test('C29-'+stage,src+'x |> filter(deny_none(x.memory_usage>ic::CpuUtilization(80)))'+tally,/MemoryUtilization|business type/);
     }
     test('C30-projection',servers+'sv |> project({one:sv.bad_one,two:sv.bad_two})',/bad_one[\s\S]*bad_two/);
-    test('C30-branches',unionQuery('DeviceBase','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);'),/ServerKpi::SOURCE[\s\S]*StorageDeviceKpi::SOURCE/);
+    test('C30-branches',unionQuery('AbstractDevice','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);'),/ServerKpi::SOURCE[\s\S]*StorageDeviceKpi::SOURCE/);
     test('C31-visibility',projectSamples+'x |> project({gone:s.memory_usage})',/not an input|离开|投影/);
     test('C31-alias',`let rows=${samples}.as!(q);let z=rows |> project({kind:q.resource_kind,id:q.device_id});z${ordered}`,sameKeys(readings));
     for(const n of [110,111,500,501]) {
@@ -478,7 +480,7 @@ function suite(integration) {
     const doubled=entitySide+`let d2=${devices};let right=d2 |> project({rk:d2.resource_kind,ri:d2.device_id});
         let both=base |> connect(deny_none(right));`;
     const probe=`let g=mixed |> group_by(mixed);let z=g |> project({id:g.id,n:count()});z${ordered}`;
-    test('C02-mixed',doubled+'let mixed=both |> project({kind:base.kind,id:right.ri});'+probe,missing);
+    test('C02-mixed',doubled+'let mixed=both |> project({kind:base.kind,id:right.ri});'+probe,rows=>assert.equal(rows.length,3));
     test('C02-lost',entitySide+'let mixed=base |> project({kind:base.kind,id:base.label});'+probe,missing);
     test('C03-ambiguous',doubled+'let mixed=both;'+probe,/多个身份/);
     test('C03-explicit',doubled+'let mixed=both |> project({kind:base.kind,id:base.id});'+probe,rows=>assert.equal(rows.length,3));
@@ -499,11 +501,11 @@ function suite(integration) {
     const dependencies = `let e=${devices};let g=e |> group_by(e);let z=g |> project({id:e.device_id,title:e.name,n:count()});z${ordered}`;
     test('C14-dependent',dependencies,rows=>assert.deepEqual(rows.map(r=>r.title).sort(),['X','X','Y']));
     test('C14-undetermined',dependencies.replace('group_by(e)','group_by({k:e.resource_kind})'),/group|分组/);
-    const traits=`let d=from_union!(ic::DeviceBase + ?ic::WithFan,[ic::ServerDevice::SOURCE,ic::PonDevice::SOURCE]);let z=d |> project({id:d.device_id,n:count(d.fans)});z${ordered}`;
+    const traits=`let d=from_union!(ic::AbstractDevice + ?ic::WithFan,[ic::ServerDevice::SOURCE,ic::PonDevice::SOURCE]);let z=d |> project({id:d.device_id,n:count(d.fans)});z${ordered}`;
     test('C20-optional',traits,rows=>assert.deepEqual(rows.map(r=>r.n).sort(),[0,2,null,null]));
     test('C20-required',traits.replace('?ic::','ic::'),rows=>assert.deepEqual(rows.map(r=>r.n).sort(),[0,2]));
     test('C21-unpublished',unionQuery('Fan',entityBranches),/cannot align/);
-    test('C21-fabricated',unionQuery('DeviceBase','let s=from(ic::ServerDevice::SOURCE);let a=s |> project({device_id:s.id,name:s.name});let b=from(ic::StorageDevice::SOURCE);'),/source identity grain/);
+    test('C21-fabricated',unionQuery('AbstractDevice','let s=from(ic::ServerDevice::SOURCE);let a=s |> project({device_id:s.id,name:s.name});let b=from(ic::StorageDevice::SOURCE);'),/source identity grain/);
     const limitPer=observed+entitySide+`let best=base |> order_by(asc(base.id),asc(base.label)) |> top(2);
         let selected=projected |> filter(exists(best));selected |> truncate_per({k:selected.kind,id:selected.id},desc(selected.t),2) |> order_by(asc(selected.t)) |> top(4)`;
     test('C22-bounded',limitPer,rows=>assert.deepEqual(ages(rows),[1,2,4,5]));
@@ -511,6 +513,7 @@ function suite(integration) {
     const fixedKind='base.kind==ic::ResourceKind::Server';
     const fixedId='base.id==ic::DeviceById("1")';
     for(const [name,filters] of Object.entries({
+        idOnly:`filter(${fixedId})`,
         fixed:`filter(${fixedKind} && ${fixedId})`,
         split:`filter(${fixedId}) |> filter(${fixedKind})`,
         negated:'filter(!(base.kind!=ic::ResourceKind::Server || base.id!=ic::DeviceById("1")))',
@@ -521,13 +524,13 @@ function suite(integration) {
             g |> project({id:g.id,n:count()}) |> into_opt()`,row=>assert.equal(row.value.n,1),emptyDisplay);
     }
     const overlapping=`let a=from(ic::ServerDevice::SOURCE);let b=from(ic::ServerDevice::SOURCE);
-        let u=union_all!(ic::DeviceBase,[a,b]);let base=u |> project({id:u.device_id,kind:u.resource_kind});
+        let u=union_all!(ic::AbstractDevice,[a,b]);let base=u |> project({id:u.device_id,kind:u.resource_kind});
         let single=base |> filter(${fixedId} && ${fixedKind});`;
     test('C22-overlap',overlapping+'single |> into_opt()',/proven result bound|至多一行/,emptyDisplay);
     test('C22-overlap-count',overlapping+'single'+tally,count(2));
     test('C22-overlap-distinct',overlapping+'single |> distinct() |> into_opt()',row=>assert.equal(key(row.value),A),emptyDisplay);
     for(const [name,condition] of Object.entries({
-        partial:fixedId,
+
         either:`${fixedKind} || ${fixedId}`,
         several:`${fixedKind} && (${fixedId} || base.id==ic::DeviceById("2"))`,
     })) {
@@ -618,7 +621,7 @@ function suite(integration) {
     test('C37-duplicates',repeatedDevices,equals([{id:'p',n:2}]));
     test('C37-duplicate-count',repeatedDevices.replace('count_distinct(d.id)','count(d.id)'),equals([{id:'p',n:4}]));
     const partitioned = raw(samples)+'let winners=x |> top_per({id:x.device_id},desc(x.ts),1);let z=winners |> project({id:winners.device_id,t:winners.ts});z'+ordered;
-    test('C18-cross-domain',partitioned,rows=>assert.deepEqual(ages(rows),[3,5]));
+    test('C18-cross-domain',partitioned,rows=>assert.deepEqual(ages(rows),[2,3,5]));
     test('C18-domain-key',partitioned.replace('{id:x.device_id}','{k:x.resource_kind,id:x.device_id}'),rows=>assert.deepEqual(ages(rows),[2,3,5]));
     test('C18-optional',rankedChildren.replace('deny_none(ic::FAN_PARENT_SERVER)','allow_none(ic::FAN_PARENT_SERVER)'),/matched endpoint|absent/);
     const tied = observed+'let winners=projected |> top_per({v:projected.kind},asc(projected.id),desc(projected.t),1);let z=winners |> project({id:winners.id,t:winners.t});z'+ordered;

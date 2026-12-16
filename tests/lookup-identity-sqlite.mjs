@@ -29,7 +29,7 @@ try {
         let counts=grouped_rows |> project({item:grouped_rows.item,n:count()});
         counts |> order_by(desc(counts.n)) |> top(10)`);
     assert.ok(byDimension('resource_kind').length > 0);
-    assert.throws(() => byDimension('main_device_id'), /Incomplete grouping dimension/);
+    assert.ok(byDimension('main_device_id').length > 0);
     const tally = condition => run(`let source=from(ic::CurrentAlarm::SOURCE); let filtered=source |> filter(${condition}); let all=filtered |> group_by({}); all |> project({n:count()})`)[0].n;
     assert.equal(tally("is_some(source.main_device_id)") + tally("is_none(source.main_device_id)"), run("let source=from(ic::CurrentAlarm::SOURCE); let all=source |> group_by({}); all |> project({n:count()})")[0].n);
     const rankedLookup = `

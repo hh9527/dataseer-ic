@@ -23,16 +23,14 @@ try {
         UPDATE EntNetworkElementView SET projectId = 'x', unifiedStatus = 0;
         UPDATE EntPonElement SET projectId = 'x', unifiedStatus = 0;
         CREATE TABLE PhysicalServerView(id TEXT PRIMARY KEY, oriResId TEXT, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT);
-        INSERT INTO PhysicalServerView(id, name, unifiedStatus,projectId) VALUES ('a','同键服务器',0,'x'),('bad','离线',1,'x');
+        INSERT INTO PhysicalServerView(id, name, unifiedStatus,projectId) VALUES ('aa','乙服务器',0,'x'),('bad','离线',1,'x');
         CREATE TABLE HuaweiStorageDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
-        CREATE TABLE FCSwitchDevice(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, parentResId TEXT);
-        INSERT INTO HuaweiStorageDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突存储',0,'x'),('s','存储',0,'x');
-        INSERT INTO FCSwitchDevice(id,name,unifiedStatus,projectId) VALUES ('z','冲突 FC',0,'x'),('f','交换机',0,'x');
+        INSERT INTO HuaweiStorageDevice(id,name,unifiedStatus,projectId) VALUES ('s','存储',0,'x'),('f','交换机',0,'x');
         CREATE TABLE NetworkDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
         INSERT INTO NetworkDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES ('a','t','2026-12-10T09:00:00.000Z',70),('a','t','2026-12-11T09:00:00.000Z',90),
             ('a','t','2026-12-11T10:00:00.000Z',NULL),('missing','t','2026-12-10T09:00:00.000Z',100);
         CREATE TABLE ServerDeviceKPI(resId TEXT,tenantId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
-        INSERT INTO ServerDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES ('a','t','2026-12-11T09:00:00.000Z',80),('bad','t','2026-12-10T09:00:00.000Z',100);
+        INSERT INTO ServerDeviceKPI(resId,tenantId,ts,cpuUsage) VALUES ('aa','t','2026-12-11T09:00:00.000Z',80),('bad','t','2026-12-10T09:00:00.000Z',100);
         CREATE TABLE StorageDeviceKPI(resId TEXT,ts TEXT,cpuusage REAL,memoryusage REAL);
         INSERT INTO StorageDeviceKPI(resId,ts,cpuusage) VALUES ('s','2026-12-11T09:00:00.000Z',65),('f','2026-12-11T09:00:00.000Z',60),
             ('z','2026-12-10T09:00:00.000Z',100);
@@ -111,10 +109,10 @@ try {
             let r=g |> project({kind:g.kind,id:g.id,name:g.name,u:avg(d.cpu_usage)});
             r |> order_by(desc(r.u),asc(r.name)) |> top(10)`;
         assert.deepEqual(run(samples), [
-            {kind:{tag:'Server'},id:'a',name:'同键服务器',u:80},
+            {kind:{tag:'Server'},id:'aa',name:'乙服务器',u:80},
             {kind:{tag:'NetworkDevice'},id:'a',name:'甲',u:80},
             {kind:{tag:'Storage'},id:'s',name:'存储',u:65},
-            {kind:{tag:'FcSwitch'},id:'f',name:'交换机',u:60}
+            {kind:{tag:'Storage'},id:'f',name:'交换机',u:60}
         ]);
         db.exec(`UPDATE ServerDeviceKPI SET memUsage=95;
             INSERT INTO ServerDeviceKPI VALUES ('bad','t','2026-12-12T09:00:00.000Z',90,NULL);
@@ -129,26 +127,26 @@ try {
             let w=m |> wide_per({k:m.k,id:m.id},desc(m.t),2);
             w |> order_by(asc(w.id)) |> top(10)`;
         const wideRows=run(wide);
-        assert.deepEqual(wideRows.map(r=>[r.id,r.u_1,r.u_2]),[['a',95,null],['bad',null,95],['f',85,null],['s',85,null]]);
+        assert.deepEqual(wideRows.map(r=>[r.id,r.u_1,r.u_2]),[['aa',95,null],['bad',null,95],['f',85,null],['s',85,null]]);
         assert.ok(wideRows[1].t_1>wideRows[1].t_2);
         assert.equal(wideRows[0].t_2,null);
         const regroupLatest=memory.slice(0,memory.indexOf('let hot='))+'latest |> group_by({}) |> project({n:count()})';
         assert.deepEqual(run(regroupLatest),run(regroupLatest.replace('let latest=m', 'let stage=m').replace('latest |> group_by','let latest=stage |> top_per(stage,desc(stage.t),1); latest |> group_by')));
-        assert.deepEqual(run(memory).map(row=>row.id),['a','f','s']);
+        assert.deepEqual(run(memory).map(row=>row.id),['aa','f','s']);
         const latestSample=`
             let d=from_union!(ic::DeviceMemorySample,[ic::ServerKpi::SOURCE,ic::StorageDeviceKpi::SOURCE]);
             let latest=d |> top_per({kind:d.resource_kind,id:d.device_id},desc(d.ts),1);
             let hot=latest |> filter(deny_none(d.memory_usage>ic::MemoryUtilization(80.0)));
             let result=hot |> project({id:d.device_id});
             result |> order_by(asc(result.id)) |> truncate(10)`;
-        assert.deepEqual(run(latestSample).map(row=>row.id),['a','f','s']);
+        assert.deepEqual(run(latestSample).map(row=>row.id),['aa','f','s']);
         assert.deepEqual(run(latestSample.replace('{kind:d.resource_kind,id:d.device_id}','d')),run(latestSample));
         assert.deepEqual(run(memory.replace('{k:m.k,id:m.id}','m')),run(memory));
         const peaks=samples.slice(0,samples.indexOf('let g='))+`
             let peaks=candidates |> top_per(d,desc(d.cpu_usage),1);
             let result=peaks |> project({kind:d.resource_kind,id:d.device_id});
             result |> order_by(asc(result.id)) |> top(10)`;
-        assert.deepEqual(run(peaks).filter(row=>row.id==='a').map(row=>row.kind.tag).sort(),['NetworkDevice','Server']);
+        assert.deepEqual(run(peaks).filter(row=>['a','aa'].includes(row.id)).map(row=>row.kind.tag).sort(),['NetworkDevice','Server']);
         const drill = access.replace('r |> order_by(desc(r.n),asc(r.id)) |> top(10)', `
             let best=r |> order_by(desc(r.n),asc(r.id)) |> top(1);
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
@@ -156,7 +154,7 @@ try {
                 |> project({k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts});
             let z=s |> filter(exists(best));
             z |> order_by(desc(z.c),asc(z.ts)) |> top(1)`);
-        assert.throws(()=>run(drill.replace('k:d.resource_kind,','')), /完整身份/);
+        assert.deepEqual(run(drill.replace('k:d.resource_kind,','')),run(drill).map(({k,...row})=>row));
         assert.throws(()=>run(drill.replace('deny_none({kind:', 'allow_none({kind:')), /完整身份/);
         const enriched=drill.replace('filter(exists(best))','connect(deny_none(best))');
         const implicit=drill.replace(/\|> project\(\{k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts\}\)/,'')

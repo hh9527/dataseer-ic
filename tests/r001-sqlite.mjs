@@ -23,7 +23,7 @@ data devices = query_remote! {
     let arrays = storage
         |> filter(exists(ic::STORAGE_DEVICE_SITE, storage, sb, (sb.site_name == "江州总部") |> unwrap_or(False)))
         |> filter(exists(ic::STORAGE_DEVICE_HAS_STORAGE_DISK, storage, hd, (hd.total_capacity_mb < ic::DiskCapacity(1000000)) |> unwrap_or(False)));
-    let all = union_all!(ic::DeviceBase, [servers,arrays]);
+    let all = union_all!(ic::AbstractDevice, [servers,arrays]);
     let list = all |> project({id:all.device_id, ip:deny_none(all.ip)});
     list |> order_by(asc(list.id)) |> truncate(110)
 };
