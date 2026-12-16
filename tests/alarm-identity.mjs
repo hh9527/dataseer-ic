@@ -53,6 +53,16 @@ const cases = [{
         matches |> group_by({}) |> project({n:count()})`,
     expected: [{n:3}],
     sql: [/aNeResId/i, /zNeResId/i, /COUNT\(/i]
+}, {
+    name: '排名后按解析身份补名并保留排序',
+    body: alarms + `
+        let grouped=active |> group_by({owner:deny_none({kind:a.resource_kind,id:a.main_device_id})});
+        let counts=grouped |> project({kind:grouped.owner.kind,id:grouped.owner.id,n:count()});
+        let ranked=counts |> order_by(desc(counts.n),asc(counts.id)) |> top(2);
+        ranked |> lookup_identity(ranked.id,ranked.kind,"label")`,
+    expected: ['East','Core-SW-01'],
+    sql: [/LEFT JOIN\s+\([\s\S]*UNION ALL[\s\S]*ORDER BY[\s\S]*DESC[\s\S]*ASC/i],
+    values: rows => rows.map(row => row.label)
 }];
 
 const db = new DatabaseSync(':memory:');
@@ -101,7 +111,7 @@ try {
                     sql: [/CLEARED/i, /COUNT\(/i]
                 }))
             ];
-            for (const {name, body, expected, sql:patterns} of allCases) {
+            for (const {name, body, expected, sql:patterns, values = rows => rows} of allCases) {
                 const checked = checkedQuery(body);
                 let executed = false;
                 const model = {
@@ -117,7 +127,7 @@ try {
                 };
                 const result = resolve(checked, {}, {model});
                 assert.ok(executed, `${name} (${dialect})`);
-                if (dialect === 'Sqlite') assert.deepEqual(result.values.rows, expected, name);
+                if (dialect === 'Sqlite') assert.deepEqual(values(result.values.rows), expected, name);
             }
         } finally {
             await bridge.close();
