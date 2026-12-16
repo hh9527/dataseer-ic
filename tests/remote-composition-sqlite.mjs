@@ -18,7 +18,7 @@ try {
     db.exec(`
         CREATE TABLE V_TENANT(REL_TENANT_ID TEXT, TENANT_NAME TEXT);
         INSERT INTO V_TENANT VALUES ('tenant','甲'), ('empty','乙'), ('other','丙');
-        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT);
+        CREATE TABLE EntNetworkElementView(id TEXT, sn TEXT, name TEXT, tenantId TEXT, classification TEXT, ipAddress TEXT, mac TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT);
         INSERT INTO EntNetworkElementView(id,sn,name,tenantId,classification) VALUES
           ('sw-a', 'sn-a', '同名交换机', 'tenant', 'LSW'),
           ('sw-b', 'sn-b', '同名交换机', 'tenant', 'LSW');
@@ -29,7 +29,7 @@ try {
           (3, 'sw-b', 'NetworkElement', 'tenant', 1),
           (4, 'server-1', 'PhysicalServer', 'tenant', 0),
           (5, 'missing', 'PhysicalServer', 'tenant', 0);
-        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT, ipAddress TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT, classification TEXT);
+        CREATE TABLE PhysicalServerView(id TEXT, oriResId TEXT, name TEXT, tenantId TEXT, sn TEXT, ipAddress TEXT, mac TEXT, unifiedStatus INTEGER, productName TEXT, manufacturer TEXT, model TEXT, classification TEXT);
         CREATE TABLE ServerDeviceKPI(resId TEXT, tenantId TEXT, ts TEXT, memUsage REAL);
         CREATE TABLE PhysicalServerFan(id TEXT, parentResId TEXT, name TEXT);
         WITH RECURSIVE devices(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM devices WHERE n < 502)
