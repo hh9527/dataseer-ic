@@ -559,6 +559,26 @@ function suite(integration) {
     test('C27-row-budget',pivot.replace('max_rows:5','max_rows:4'),{runtime:/max_rows/});
     test('C27-terminal',pivot+' |> distinct()',/pivot is terminal/);
     const bucket = time=>`let k=from(ic::ServerKpi::SOURCE);let g=k |> group_by({day:${time}});let z=g |> project({id:g.day,n:count()});z${ordered}`;
+    const origin='data start=EpochMillis(1767225600000);';
+    const fixed='fixed_bucket(k.server_kpi_ts_raw,start,86400000,3)';
+    const source='let k=from(ic::ServerKpi::SOURCE);';
+    const slotCounts=' |> project({id:g.slot,n:count()})';
+    const threeDays=rows=>assert.deepEqual(rows.map(r=>normalize(r.id)).sort(),[1,2,3]);
+    test('C28-fixed-direct',source+`let g=k |> group_by({slot:deny_none(${fixed})});g${slotCounts}`,threeDays,undefined,origin);
+    test('C28-fixed-rename',source+`let p=k |> project({t:${fixed}});let q=p |> project({at:p.t});
+        let g=q |> group_by({slot:deny_none(q.at)});g${slotCounts}`,threeDays,undefined,origin);
+    test('C28-mixed',source+`let p=k |> project({at:k.server_kpi_ts_raw});
+        let z=p |> filter(p.at>=start) |> project({id:p.at-start});z${ordered}`,
+        rows=>assert.equal(new Set(rows.map(r=>Math.floor(r.id/86400000))).size,3),undefined,origin);
+    test('C28-hour',bucket('time_bucket(k.server_kpi_ts_raw,BucketUnit::Hour)'),threeDays);
+    const localPart=unit=>`time_bucket(k.server_kpi_ts_raw,BucketUnit::${unit},TimeZone("America/New_York"))`;
+    const cycle=unit=>source+`let g=k |> group_by({slot:${localPart(unit)}});g${slotCounts}`;
+    for(const [unit,expected] of [['HourOfDay',[19]],['DayOfWeek',[3,4,5]],['MonthOfYear',[1,12]]]){
+        test('C28-'+unit,cycle(unit),rows=>assert.deepEqual(rows.map(r=>r.id).sort((a,b)=>a-b),expected));
+    }
+    test('C28-cross-day',source+`let p=k |> project({h:${localPart('HourOfDay')},d:${localPart('DayOfWeek')}});
+        let g=p |> group_by({hour:p.h,day:p.d});g |> project({h:g.hour,d:g.day,n:count()})`,
+        rows=>assert.deepEqual(rows.map(r=>[r.d,r.h]).sort(),[[3,19],[4,19],[5,19]]));
     test('C28-utc',bucket('utc_bucket(k.server_kpi_ts_raw,CalendarUnit::Day)'),rows=>assert.deepEqual(rows.map(r=>normalize(r.id)),[1,2,3]));
     test('C28-zone',bucket('calendar_bucket(k.server_kpi_ts_raw,CalendarUnit::Day,TimeZone("America/New_York"))'),rows=>assert.deepEqual(rows.map(r=>String(r.id).slice(0,10)),['2025-12-31','2026-01-01','2026-01-02']));
 

@@ -29,6 +29,8 @@ try {
         INSERT INTO PhysicalServerView VALUES ('a','A','oa'),('b','B','ob'),('c','C','oc'),('d','D','od');
         CREATE TABLE PhysicalServerFan(id TEXT,parentResId TEXT,name TEXT,unifiedHealthStatus INTEGER);
         INSERT INTO PhysicalServerFan VALUES ('1','oa','F1',1),('2','oa','F2',1),('3','ob','F3',1),('4','oc','F4',1);
+        CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, OCCURUTC INTEGER, CLEARUTC INTEGER, LATESTOCCURUTC INTEGER);
+        INSERT INTO T_CURRENT_ALARM VALUES (1,0,NULL,0),(2,86400000,86400000,NULL),(3,86400001,86400001,86400001);
         CREATE TABLE V_SITE(CREATE_TIME INTEGER);
         INSERT INTO V_SITE VALUES (900),(1200),(NULL);
         CREATE TABLE EntPonElement(id TEXT, name TEXT, classification TEXT, ipAddress TEXT, manufactureDate TEXT, alias TEXT, projectId TEXT, unifiedStatus INTEGER, manufacturer TEXT, parentOltResId TEXT, tenantId TEXT, productName TEXT, refParentSubnet TEXT);
@@ -69,10 +71,33 @@ try {
             let hits=details |> filter(exists(keys));
             hits |> order_by(asc(hits.fan)) |> top(10)`;
         assert.deepEqual(run(selected),[{id:'c',fan:'F4'}]);
-        assert.throws(()=>check(`data ctx=context! {now:Context::Now};
-            data rows=query_remote! {let a=from(ic::CurrentAlarm::SOURCE);
-            let g=a |> filter(a.alarm_occur_utc_raw < to_datetime_utc(ctx.now)) |> group_by({});
-            g |> project({n:count()})};answer tree! {Answer [Table(data=rows)]};`,checker,options),/to_epoch_millis/);
+        const alarms = `let a=from(ic::CurrentAlarm::SOURCE);`;
+        assert.deepEqual(run(alarms+`
+            let g=a |> filter(a.alarm_occur_utc_raw < DateTimeUtc("1970-01-02T00:00:00Z")) |> group_by({});
+            g |> project({n:count()})`),[{n:1}]);
+        const hourly = alarms+`
+            let g=a |> group_by({h:time_bucket(a.alarm_occur_utc_raw,BucketUnit::HourOfDay)});
+            g |> project({h:g.h,previous:count_if(a.alarm_occur_utc_raw<EpochMillis(86400000)),
+                current:count_if(a.alarm_occur_utc_raw>=EpochMillis(86400000))})`;
+        assert.deepEqual(run(hourly),[{h:0,previous:1,current:2}]);
+        const periods = alarms+`
+            let p=a |> project({hour:time_bucket(a.clear_utc,BucketUnit::HourOfDay),
+                day:time_bucket(a.clear_utc,BucketUnit::DayOfWeek)});
+            let q=p |> project({h:p.hour,d:p.day});
+            let g=q |> group_by({h:allow_none(q.h),d:allow_none(q.d)});
+            g |> project({h:g.h,d:g.d,n:count()})`;
+        const verifyPeriods = (body, bound, rows) => {
+            const program = check(`data r=query_remote! {${body}};answer tree! {Answer [Table(data=r)]};`, checker, options);
+            assert.equal(program.bindings.get('r').result.maxRows, bound);
+            assert.equal(run(body).length, rows);
+        };
+        verifyPeriods(periods,169,2);
+        verifyPeriods(periods.replace('allow_none(q.h)','deny_none(q.h)'),168,1);
+        verifyPeriods(periods.replace('a.clear_utc','a.latest_occur_utc'),200,3);
+        verifyPeriods(alarms+`
+            let g=a |> group_by({h:allow_none(time_bucket(a.clear_utc,BucketUnit::HourOfDay)),
+                d:allow_none(time_bucket(a.clear_utc,BucketUnit::DayOfWeek))});
+            g |> project({h:g.h,d:g.d,n:count()})`,169,2);
         const inner = `
             let kpi=from(ic::ServerKpi::SOURCE).as!(k);
             let samples=kpi |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(s)
@@ -101,10 +126,10 @@ try {
         assert.equal(run(inner.replace('connect(deny_none(hits))','connect(allow_none(hits))')).length,4);
         assert.throws(()=>run(inner.replace('connect(deny_none(hits))','connect(deny_none(samples))')), /connect requires a proven unique/);
         assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /完整身份|connect requires distinct/);
-        assert.throws(()=>check(`data ctx=context! {now:Context::Now};
+        check(`data ctx=context! {now:Context::Now};
             data rows=query_remote! {let k=from(ic::ServerKpi::SOURCE);
             let g=k |> filter(k.server_kpi_ts_raw < ctx.now) |> group_by({});
-            g |> project({n:count()})}; answer tree! {Answer [Table(data=rows)]};`,checker,options),/to_datetime_utc/);
+            g |> project({n:count()})}; answer tree! {Answer [Table(data=rows)]};`,checker,options);
         assert.deepEqual(run(fans.replace('deny_none(ic::FAN','allow_none(ic::FAN')),
             [...hot,{dev_name:'D',fan_name:null,mem:90}]);
         assert.deepEqual(run(fans.replace('srv |> top_per','srv |> filter(is_some(k.server_memory_sample)) |> top_per')),
