@@ -15,7 +15,7 @@ const db = new DatabaseSync(database);
 try {
     db.exec(`
         CREATE TABLE EntNetworkElementView(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT);
-        CREATE TABLE EntPonElement(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT, classification TEXT);
+        CREATE TABLE EntPonElement(id TEXT PRIMARY KEY, name TEXT, ipAddress TEXT, unifiedStatus INTEGER, projectId TEXT, refParentSubnet TEXT, classification TEXT, tenantId TEXT);
         INSERT INTO EntNetworkElementView(id, name) VALUES ('a', '甲'), ('both', '冲突');
         INSERT INTO EntPonElement(id, name) VALUES ('b', '乙'), ('both', '冲突');
         CREATE TABLE V_SITE(SITE_ID TEXT PRIMARY KEY, NAME TEXT);
@@ -35,8 +35,8 @@ try {
         INSERT INTO StorageDeviceKPI(resId,ts,cpuusage) VALUES ('s','2026-12-11T09:00:00.000Z',65),('f','2026-12-11T09:00:00.000Z',60),
             ('z','2026-12-10T09:00:00.000Z',100);
         CREATE TABLE PonDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL,memUsage REAL);
-        CREATE TABLE EntTerminalElement(resId TEXT PRIMARY KEY, accessDeviceId TEXT);
-        INSERT INTO EntTerminalElement VALUES ('1','a'),('2','a'),('3','b'),('4','b'),('5','both'),('6','missing'),('7',NULL);
+        CREATE TABLE EntTerminalElement(resId TEXT PRIMARY KEY, accessDeviceId TEXT, projectId TEXT, siteId TEXT, tenantId TEXT);
+        INSERT INTO EntTerminalElement(resId,accessDeviceId) VALUES ('1','a'),('2','a'),('3','b'),('4','b'),('5','both'),('6','missing'),('7',NULL);
     `);
     const integration = await createIntegration({model, database});
     try {
@@ -101,6 +101,15 @@ try {
         assert.deepEqual(Object.fromEntries(reasons.map(r=>[r.flag.tag,r.n])), {
             Ambiguous:1, Missing:1, Unmatched:1, Resolved:4
         });
+        const resolutionTally = predicate => run(`
+            let t=from(ic::TerminalDevice::SOURCE);
+            let hits=t |> filter(${predicate});
+            hits |> group_by({}) |> project({n:count()})`)[0].n;
+        for (const [tag, count] of Object.entries({Ambiguous:1, Missing:1, Unmatched:1, Resolved:4})) {
+            const member = `ic::ReferenceResolution::${tag}`;
+            assert.equal(resolutionTally(`t.access_resolution == ${member}`), count);
+            assert.equal(resolutionTally(`${member} != t.access_resolution`), 7 - count);
+        }
         const samples = `
             let d=from_union!(ic::DeviceCpuSample,ic::DeviceCpuSample::ALL);
             let candidates=d |> filter((d.site_name == "园区" && d.unified_status == ic::DeviceStatus::Normal) |> unwrap_or(False))
@@ -155,7 +164,8 @@ try {
             let z=s |> filter(exists(best));
             z |> order_by(desc(z.c),asc(z.ts)) |> top(1)`);
         assert.deepEqual(run(drill.replace('k:d.resource_kind,','')),run(drill).map(({k,...row})=>row));
-        assert.throws(()=>run(drill.replace('deny_none({kind:', 'allow_none({kind:')), /完整身份/);
+        // The largest group has a null identity. It matches no sample.
+        assert.deepEqual(run(drill.replace('deny_none({kind:', 'allow_none({kind:')), []);
         const enriched=drill.replace('filter(exists(best))','connect(deny_none(best))');
         const implicit=drill.replace(/\|> project\(\{k:d.resource_kind,key:d.device_id,nm:d.name,c:d.cpu_usage,ts:d.ts\}\)/,'')
             .replace('let z=s |> filter(exists(best));',`let selected=s |> filter(exists(best));

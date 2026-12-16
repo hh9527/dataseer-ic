@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {check} from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import {resolve} from '../vendors/dari/packages/dari-core/src/runtime.ts';
 
 const [model, path] = process.argv.slice(2);
-assert.ok(model && path, 'Pass model WASM and SQLite database paths');
-const integration = await createIntegration({model, database:path});
-const db = new DatabaseSync(':memory:');
+assert.ok(model, 'Pass the model WASM path');
+const directory = path ? undefined : mkdtempSync(join(tmpdir(), 'lookup-identity-'));
+const database = path ?? join(directory, 'fixture.sqlite');
+let integration;
 const order = 'order_by(desc(r.alarms), asc(r.id))';
 const population = `
     let a = from(ic::CurrentAlarm::SOURCE);
@@ -24,6 +28,29 @@ ${count?"data total=rows.total_count;":""} answer tree! { Answer [${count?"UseVa
     }).values[count?"total":"rows"];
 }
 try {
+    if (directory) {
+        const db = new DatabaseSync(database);
+        try {
+            for (const table of ['EntNetworkElementView', 'PhysicalServerView', 'HuaweiStorageDevice',
+                'EntPonElement', 'EntCollaborationElement']) {
+                db.exec(`CREATE TABLE ${table}(id TEXT PRIMARY KEY, sn TEXT, name TEXT, tenantId TEXT, deviceType TEXT)`);
+            }
+            db.exec(`
+                INSERT INTO EntNetworkElementView VALUES ('n1','s1','Network 1','t',NULL),('n2','s2','Network 2','t',NULL);
+                INSERT INTO PhysicalServerView VALUES ('sv','s3','Server','t',NULL);
+                INSERT INTO HuaweiStorageDevice VALUES ('disk',NULL,'Disk','t',NULL),('fc',NULL,'Switch','t','fcswitch');
+                INSERT INTO EntPonElement VALUES ('pon',NULL,NULL,'t',NULL);
+                CREATE TABLE T_CURRENT_ALARM(CSN INTEGER PRIMARY KEY, MEDN TEXT, TENANTID TEXT, MECATEGORY TEXT);
+                INSERT INTO T_CURRENT_ALARM VALUES
+                    (1,'n1','t','NetworkElement'),(2,'s1','t','NetworkElement'),(3,'n2','t','NetworkElement'),
+                    (4,'sv','t','PhysicalServer'),(5,'disk','t','HuaweiStorageDevice'),
+                    (6,'fc','t','FCSwitchDevice'),(7,'pon','t','EntPonElement'),(8,'n1','t','system');
+            `);
+        } finally {
+            db.close();
+        }
+    }
+    integration = await createIntegration({model, database});
     const byDimension = key => run(`let source=from(ic::CurrentAlarm::SOURCE);
         let grouped_rows=source |> group_by({item:deny_none(source.${key})});
         let counts=grouped_rows |> project({item:grouped_rows.item,n:count()});
@@ -44,6 +71,23 @@ try {
     assert.ok(total>5);
     assert.equal(run(page,true),total);
     assert.ok(named.some(row => row.device_name != null));
+    if (directory) {
+        assert.equal(named.find(row => row.id === 'pon')?.device_name, null);
+        assert.equal(named.find(row => row.id === 'fc')?.device_name, 'Switch');
+    }
+    const globalRanking = run(`
+        let devices = a |> group_by({device:deny_none(a.main_device_id)});
+        let counts = devices |> project({id:devices.device, alarms:count()});
+        counts |> order_by(desc(counts.alarms), asc(counts.id)) |> top(5)
+    `);
+    assert.deepEqual(named.map(({id, alarms}) => ({id, alarms})), globalRanking);
+    const renamed = run(`
+        let projected = r |> project({domain:r.kind, identity:r.id, label:r.alarms});
+        let named = projected |> lookup_identity(projected.identity, projected.domain, "device_name");
+        named |> order_by(desc(named.label), asc(named.identity)) |> top(5)
+    `);
+    assert.deepEqual(renamed, named.map(({kind, id, alarms, device_name}) =>
+        ({domain:kind, identity:id, label:alarms, device_name})));
     const filtered = run(rankedLookup + `named |> filter(is_some(named.device_name)) |>
         order_by(desc(named.alarms), asc(named.id)) |> top(2)`);
     assert.deepEqual(filtered, named.filter(row => row.device_name != null).slice(0, 2));
@@ -60,6 +104,6 @@ try {
     `);
     assert.deepEqual(regrouped, named);
 } finally {
-    db.close();
-    await integration.close();
+    await integration?.close();
+    if (directory) rmSync(directory, {recursive:true, force:true});
 }

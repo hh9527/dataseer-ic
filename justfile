@@ -319,7 +319,10 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-composition: test-dataset
+test-identity suite="reference-identity":
+    node tests/{{suite}}.mjs vendors/lab-ontology/dist/ic-model.wasm
+
+test-composition: test-dataset test-identity (test-identity "alarm-identity") (test-identity "lookup-identity-sqlite")
     node tests/remote-metrics.mjs vendors/lab-ontology/dist/ic-model.wasm
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm

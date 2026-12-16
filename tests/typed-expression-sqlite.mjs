@@ -125,7 +125,7 @@ try {
         assert.deepEqual(run(inner),hot);
         assert.equal(run(inner.replace('connect(deny_none(hits))','connect(allow_none(hits))')).length,4);
         assert.throws(()=>run(inner.replace('connect(deny_none(hits))','connect(deny_none(samples))')), /connect requires a proven unique/);
-        assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /完整身份|connect requires distinct/);
+        assert.throws(()=>run(inner.replace('device:d.id','device:d.id,peer:d.id')), /多个可对齐的身份/);
         check(`data ctx=context! {now:Context::Now};
             data rows=query_remote! {let k=from(ic::ServerKpi::SOURCE);
             let g=k |> filter(k.server_kpi_ts_raw < ctx.now) |> group_by({});
@@ -176,6 +176,13 @@ try {
         assert.deepEqual(run(leaders+'leaders |> group_by({}) |> project({n:count(),v:avg(leaders.cpu)})'),[{n:2,v:65}]);
         assert.deepEqual(run(leaders+'leaders |> order_by(asc(leaders.cpu)) |> top(1)').map(row=>row.cpu),[50]);
         assert.deepEqual(run(leaders.replace('top(2)','nth(2)')+'leaders |> filter(is_some(leaders.name))').map(row=>row.cpu),[50]);
+        const reordered = devices+`let sorted=dev${rank};
+            let renamed=sorted |> project({name:sorted.name,rank:sorted.cpu,tie:sorted.id});
+            let result=renamed |> project({value:renamed.rank,id:renamed.tie,label:renamed.name});
+            result`;
+        assert.deepEqual(run(reordered+' |> top(2)').map(row=>row.value),[80,50]);
+        assert.deepEqual(run(reordered+' |> nth(2)').map(row=>row.value),[50]);
+        assert.throws(()=>run(reordered.replace(',id:renamed.tie','')+' |> top(2)'), /row selection requires order_by/);
         assert.deepEqual(run(leaders+'let renamed=leaders |> project({label:leaders.name}); renamed |> filter(is_some(renamed.label))'),[{label:'current'}]);
         assert.throws(()=>run(ranked.replace('group_by(k)','group_by({owner:k})').replace('id:g.', 'id:g.owner.')), /unambiguous source/);
         const subnet = `let o=from(ic::PonDevice::SOURCE);
