@@ -154,7 +154,7 @@ try {
         const expected = [{label:null,value:80},{label:'current',value:50}];
         assert.deepEqual(run(ranked), expected);
         assert.deepEqual(run(ranked.replace('label:dev.name','label:$.name')),expected);
-        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /declared group key, got missing/);
+        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /Unknown grouped column missing.*Group aliases.*device.*Input columns/);
         assert.deepEqual(run(ranked.replace('avg(g.', 'avg(k.')), expected);
         assert.deepEqual(run(ranked.replaceAll('g.device','g.k.device')),expected);
         assert.deepEqual(run(ranked.replace('group_by(k)','group_by({owner:k})').replaceAll('g.device','g.owner.device')), expected);

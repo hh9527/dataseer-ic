@@ -14,6 +14,34 @@ const database = join(directory, 'fixture.sqlite');
 const tally = 'hits |> group_by({}) |> project({n:count()})';
 const portSources = `let k = from(ic::NetworkInterfaceKpi::SOURCE);
     let p = from(ic::NetworkPort::SOURCE);`;
+const traffic = `let k = from(ic::NetworkInterfaceKpi::SOURCE);
+    let rates = k |> project({port:k.interface_kpi_res_id, ts:k.interface_kpi_ts_raw,
+        rx:k.if_hc_in_octets_speed, tx:k.if_hc_out_octets_speed});
+    let latest = rates |> top_per(rates, desc(rates.ts), 1);
+    let valid = latest |> project({rx:deny_none(latest.rx), tx:deny_none(latest.tx)});
+    let totals = valid |> project({rate:valid.rx + valid.tx});
+    totals |> group_by({}) |> project({total:sum(totals.rate)})`;
+const joinedTraffic = `let p = from(ic::NetworkPort::SOURCE);
+    let joined = p |> connect(deny_none(ic::INTERFACE_KPI_OF_PORT)).as!(k);
+    let samples = joined |> project({port:k.interface_kpi_res_id, ts:k.interface_kpi_ts_raw,
+        rx:k.if_hc_in_octets_speed, tx:k.if_hc_out_octets_speed});
+    let latest = samples |> top_per({key:samples.port},desc(samples.ts),1);
+    let rates = latest |> project({rate:(latest.rx |> unwrap_or(ic::ReportedOctetsRate(0.0)))
+        + (latest.tx |> unwrap_or(ic::ReportedOctetsRate(0.0)))});
+    let renamed = rates |> project({traffic:rates.rate});
+    renamed |> group_by({}) |> project({total:sum(renamed.traffic), n:count()})`;
+const sortedGroups = `let k = from(ic::NetworkInterfaceKpi::SOURCE);
+    let grouped = k |> group_by({port:k.interface_kpi_res_id});
+    let rates = grouped |> project({port:grouped.port, peak:max(k.if_hc_in_octets_speed)});
+    let sorted = rates |> order_by(desc(rates.peak),asc(rates.port));
+    sorted |> project({id:sorted.port, rate:sorted.peak}) |> top(2)`;
+const regroupPort = `${portSources}
+    let joined = k |> connect(deny_none(ic::INTERFACE_KPI_OF_PORT), k, p);
+    let g = joined |> group_by({port:p, sample:k.interface_kpi_ts_raw});
+    let rates = g |> project({id:g.port, label:g.port.port_name, ts:g.sample, peak:max(k.if_hc_in_octets_speed)});
+    let by_port = rates |> group_by({key:rates.id});
+    let rows = by_port |> project({id:by_port.key, label:rates.label, peak:max(rates.peak)});
+    rows |> order_by(desc(rows.peak)) |> top(2)`;
 const direct = `${portSources}
     let hits = k |> connect(deny_none(p));
     ${tally}`;
@@ -58,7 +86,7 @@ try {
         db.exec(`
             CREATE TABLE EnterpriseNetworkLTP(id TEXT PRIMARY KEY, name TEXT, projectId TEXT, refParentNE TEXT, tenantId TEXT);
             INSERT INTO EnterpriseNetworkLTP(id,name) VALUES ('port-a','A'),('port-b','B');
-            CREATE TABLE NetworkDeviceInterfaceKPI(resId TEXT, tenantId TEXT, ts TEXT, ifHCInOctetsSpeed REAL, projectId TEXT, parentId TEXT);
+            CREATE TABLE NetworkDeviceInterfaceKPI(resId TEXT, tenantId TEXT, ts TEXT, ifHCInOctetsSpeed REAL, ifHCOutOctetsSpeed REAL DEFAULT 5, projectId TEXT, parentId TEXT);
             INSERT INTO NetworkDeviceInterfaceKPI(resId,tenantId,ts,ifHCInOctetsSpeed) VALUES
                 ('port-a','t','2026-12-16T06:30:00.000Z',20),
                 ('port-a','t','2026-12-16T07:30:00.000Z',40),
@@ -88,6 +116,11 @@ try {
             contextContractId: sqlite.options.contextContractId, model: sqlite.executor
         }).values.rows;
         assert.deepEqual(run(direct), [{n:4}]);
+        assert.deepEqual(run(joinedTraffic), [{total:950,n:2}]);
+        assert.deepEqual(run(traffic), [{total:965}]);
+        assert.deepEqual(run(sortedGroups), [{id:'port-b',rate:900},{id:'port-a',rate:40}]);
+        assert.deepEqual(run(regroupPort), [{id:'port-b',label:'B',peak:900},{id:'port-a',label:'A',peak:40}]);
+        assert.throws(() => run(regroupPort.replace('label:rates.label','label:rates.peak')), /declared group key/);
         assert.deepEqual(run(renamed), [{n:4}]);
         assert.deepEqual(run(rankedPorts), [
             {id:'port-b',label:'B',rate:50}, {id:'port-a',label:'A',rate:30}
@@ -118,6 +151,10 @@ try {
             return uql.prepare(plan, parameters);
         };
         assert.match(prepare(direct).sql, /NetworkDeviceInterfaceKPI[\s\S]*EnterpriseNetworkLTP/i);
+        assert.match(prepare(joinedTraffic, '', [0,0]).sql, /SUM\(/i);
+        assert.match(prepare(traffic).sql, /SUM\(/i);
+        assert.match(prepare(regroupPort).sql, /GROUP BY[\s\S]*GROUP BY[^)]*label/i);
+        assert.match(prepare(sortedGroups).sql, /ORDER BY[^)]*rate[^)]*DESC[^)]*id[^)]*ASC[^)]*LIMIT 2/i);
         assert.match(prepare(renamed).sql, /sample_port[\s\S]*inventory_port/);
         assert.match(prepare(rankedPorts, '', portWindow).sql, /AVG\([\s\S]*ORDER BY[\s\S]*LIMIT 2/i);
         const cpu = prepare(rankedCpu, scalarInput, ['net-a']);
