@@ -59,6 +59,46 @@ try {
             contextContractId: integration.options.contextContractId, model: integration.executor
         }).values.rows;
         const groupError = /declared group key or a dependent column/;
+        // Factoring a row expression into lexical bindings preserves its
+        // scope and meaning, including an independent existential witness.
+        const ports = `let p=from(ic::NetworkPort::SOURCE);
+            let k=from(ic::NetworkInterfaceKpi::SOURCE);`;
+        const predicate = 'exists(ic::INTERFACE_KPI_OF_PORT,k,p,is_some(k.if_hc_in_octets_speed))';
+        const inline = `${ports}
+            let g=p |> filter(${predicate}) |> group_by({key:p.port_id});
+            let rows=g |> project({id:g.key,n:count()});
+            rows |> order_by(asc(rows.id)) |> top(5)`;
+        const factored = `${ports}
+            let present=is_some(k.if_hc_in_octets_speed);
+            let matches=exists(ic::INTERFACE_KPI_OF_PORT,k,p,present);
+            let key=p.port_id;
+            let g=p |> filter(matches) |> group_by({key:key});
+            let result=g.key;
+            let size=count();
+            let rows=g |> project({id:result,n:size});
+            let order=asc(rows.id);
+            rows |> order_by(order) |> top(5)`;
+        assert.deepEqual(run(inline), [{id:'a',n:1}]);
+        assert.deepEqual(run(factored),run(inline));
+        // A witness may itself be a semi-join. The two samples of a
+        // must count twice, even though their endpoint pair is identical.
+        const nested = (condition, source='k |> filter(is_some(k.if_hc_in_octets_speed))') => `${ports}
+            let outer=from(ic::NetworkInterfaceKpi::SOURCE);
+            let selected=${source};
+            let matched=outer |> filter(exists(ic::INTERFACE_KPI_OF_PORT,outer,p,${condition}));
+            let g=matched |> group_by({});
+            g |> project({n:count()})`;
+        const witness = 'exists(ic::INTERFACE_KPI_OF_PORT,selected,p,True,2)';
+        assert.deepEqual(run(nested(witness)), [{n:2}]);
+        assert.deepEqual(run(nested(`!${witness}`)), [{n:1}]);
+        assert.deepEqual(run(nested(witness.replace(',2)',',3)'))), [{n:0}]);
+        assert.deepEqual(run(nested(witness.replace(',2)',')'))), [{n:2}]);
+        assert.deepEqual(run(nested(`${witness} || !${witness}`)), [{n:3}]);
+        const other = 'exists(ic::INTERFACE_KPI_OF_PORT,k,p,!is_some(k.if_hc_in_octets_speed))';
+        for (const mixed of [`${witness} || ${other}`, `${other} || ${witness}`]) {
+            assert.deepEqual(run(nested(mixed)), [{n:3}]);
+        }
+        assert.deepEqual(run(nested(witness,'k |> order_by(asc(k.interface_kpi_ts_raw)) |> top(1)')), [{n:0}]);
         for (const [value, expected] of [
             ['ranked.rx', [40, null]],
             [fallback, [40, 0]],
