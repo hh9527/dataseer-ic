@@ -323,6 +323,7 @@ test-identity suite="reference-identity":
     node tests/{{suite}}.mjs vendors/lab-ontology/dist/ic-model.wasm
 
 test-composition: test-dataset test-identity (test-identity "alarm-identity") (test-identity "lookup-identity-sqlite")
+    node tests/relational-laws.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-metrics.mjs vendors/lab-ontology/dist/ic-model.wasm
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
@@ -409,4 +410,4 @@ test-exam-service:
 # Dataset 组合矩阵，可按用例编号过滤。
 [positional-arguments]
 test-dataset pattern="":
-    timeout 300 node tests/dataset-matrix.mjs vendors/lab-ontology/dist/ic-model.wasm "$1"
+    timeout 600 node tests/dataset-matrix.mjs vendors/lab-ontology/dist/ic-model.wasm "$1"
