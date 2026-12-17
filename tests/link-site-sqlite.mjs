@@ -236,6 +236,10 @@ try {
         assert.equal(route.edges.length,1);
         assert.equal(route.edges[0].relation,'ic::DEVICE_ATTACHED_LINK');
         assert.deepEqual(route.edges[0].cardinality,{from:'Many0',to:'Many0'});
+        const devices='ic::AbstractDevice::ALL';
+        const sameType=routePoints(graph,{from:devices,to:devices});
+        assert.ok(sameType.paths.some(path=>path.nodes[1]==='datasets/physical_link' &&
+            path.edges.length===2 && path.edges.every(edge=>edge.relation==='ic::DEVICE_ATTACHED_LINK')));
         const info=renderInfo({}, {data:readPoints(graph,{ids:['ic::DEVICE_ATTACHED_LINK']})})[0].text;
         assert.match(info,/两端设备/);
         assert.match(info,/connect\(deny_none\(ic::DEVICE_ATTACHED_LINK\)/);

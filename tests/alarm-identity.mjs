@@ -16,6 +16,18 @@ const alarms = `
 const zeroFilled = [
     {id:'core', n:1}, {id:'east', n:2}, {id:'spare', n:0}, {id:'west', n:0}
 ];
+const neighbors = `
+    let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);
+    let core=d |> filter(d.name == "Core-SW-01");
+    let links=core |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(link);
+    let endpoints=links |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(peer);
+    let others=endpoints |> filter(peer.device_id != d.device_id)
+        |> filter(deny_none(peer.resource_class == ic::ResourceClass::NetworkSwitch));`;
+const neighborAlarms = policy => neighbors + `
+    let joined=others |> connect(${policy}(ic::DEVICE_HAS_MAIN_ALARM)).as!(a);
+    let grouped=joined |> group_by(peer);
+    let out=grouped |> project({name:peer.name,n:count_distinct(a.alarm_csn)});
+    out |> order_by(asc(out.name)) |> top(10)`;
 const cases = [{
     name: 'D5-016 按主设备身份聚合后补零',
     body: switches + alarms + `
@@ -40,12 +52,7 @@ const cases = [{
     sql: [/LEFT JOIN/i, /COUNT\(/i, /CLEARED/i]
 }, {
     name: 'D5-044 统计双向物理链路上的交换机邻居告警',
-    body: `
-        let d=from_union!(ic::AbstractDevice,ic::AbstractDevice::ALL);
-        let core=d |> filter(deny_none(d.name == "Core-SW-01" && d.resource_class == ic::ResourceClass::NetworkSwitch));
-        let links=core |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(link);
-        let endpoints=links |> connect(deny_none(ic::DEVICE_ATTACHED_LINK)).as!(peer);
-        let others=endpoints |> filter(deny_none(peer.resource_class == ic::ResourceClass::NetworkSwitch) && d.device_id != peer.device_id);
+    body: neighbors + `
         let grouped=others |> group_by(peer);
         let neighbors=grouped |> project({id:grouped.device_id});
         let a=from(ic::CurrentAlarm::SOURCE);
@@ -53,6 +60,26 @@ const cases = [{
         matches |> group_by({}) |> project({n:count()})`,
     expected: [{n:3}],
     sql: [/aNeResId/i, /zNeResId/i, /COUNT\(/i]
+}, {
+    name: '桥接后左连保留无告警邻居，重复链路按事件去重',
+    body: neighborAlarms('allow_none'),
+    expected: [{name:'East',n:2},{name:'Spare',n:0},{name:'West',n:1}],
+    sql: [/LEFT JOIN/i,/COUNT\(DISTINCT/i]
+}, {
+    name: '桥接后内连保留有告警邻居',
+    body: neighborAlarms('deny_none'),
+    expected: [{name:'East',n:2},{name:'West',n:1}],
+    sql: [/COUNT\(DISTINCT/i]
+}, {
+    name: '桥接后通过存在性筛选有告警的邻居',
+    body: neighbors + `
+        let a=from(ic::CurrentAlarm::SOURCE);
+        let hits=others |> filter(exists(ic::DEVICE_HAS_MAIN_ALARM,peer,a,True));
+        let grouped=hits |> group_by(peer);
+        let out=grouped |> project({name:peer.name});
+        out |> order_by(asc(out.name)) |> top(10)`,
+    expected: [{name:'East'},{name:'West'}],
+    sql: [/T_CURRENT_ALARM/i]
 }, {
     name: '排名后按解析身份补名并保留排序',
     body: alarms + `
@@ -88,7 +115,8 @@ try {
         CREATE TABLE EnterprisePhysicalLink(id TEXT PRIMARY KEY, aNeResId TEXT, zNeResId TEXT, linkStatus INTEGER);
         INSERT INTO EnterprisePhysicalLink VALUES
             ('east-forward','core','east',0), ('east-parallel','core','east',2),
-            ('west-reverse','west','core',3), ('non-switch','core','router',0);
+            ('west-reverse','west','core',3), ('non-switch','core','router',0),
+            ('zero','core','spare',0);
     `);
     for (const dialect of ['Sqlite', 'Uql']) {
         const bridge = await openModel(artifact, dialect);
