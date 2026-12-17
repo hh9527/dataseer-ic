@@ -31,8 +31,8 @@ try {
         INSERT INTO PhysicalServerFan VALUES ('1','oa','F1',1),('2','oa','F2',1),('3','ob','F3',1),('4','oc','F4',1);
         CREATE TABLE T_CURRENT_ALARM(CSN INTEGER, OCCURUTC INTEGER, CLEARUTC INTEGER, LATESTOCCURUTC INTEGER);
         INSERT INTO T_CURRENT_ALARM VALUES (1,0,NULL,0),(2,86400000,86400000,NULL),(3,86400001,86400001,86400001);
-        CREATE TABLE V_SITE(CREATE_TIME INTEGER);
-        INSERT INTO V_SITE VALUES (900),(1200),(NULL);
+        CREATE TABLE V_SITE(CREATE_TIME INTEGER,SITE_ID TEXT,REF_PARENT_SUBNET TEXT,NAME TEXT,TENANT_ID TEXT);
+        INSERT INTO V_SITE VALUES (900,'a',NULL,'parent','t'),(1200,'b','a','child','t'),(NULL,'c','a',NULL,'t');
         CREATE TABLE EntPonElement(id TEXT, name TEXT, classification TEXT, ipAddress TEXT, manufactureDate TEXT, alias TEXT, projectId TEXT, unifiedStatus INTEGER, manufacturer TEXT, parentOltResId TEXT, tenantId TEXT, productName TEXT, refParentSubnet TEXT);
         INSERT INTO EntPonElement(id,name,classification,ipAddress,manufactureDate) VALUES
             ('a','A','ne.category.olt','10.0.0.1','2025-03-01'),
@@ -52,6 +52,26 @@ try {
             return resolve(checked, {}, {contextContractId: options.contextContractId, model: executor}).values.r;
         };
         assert.equal(checker.datasets['ic::PonDeviceKpi::SOURCE'].members.ne_unreachable_rate.observation,true);
+        const sites = `let a=from(ic::Site::SOURCE); let b=from(ic::Site::SOURCE);`;
+        assert.deepEqual(run('let a=from(ic::Site::SOURCE); a |> count_distinct(a.parent_site_id)'),[{count:1}]);
+        const parent = `let links=a |> connect(deny_none(ic::SITE_BELONGS_TO_PARENT_SITE),a,b);`;
+        assert.deepEqual(run(sites+parent+`
+            let g=links |> group_by({id:a.site_id});
+            let rows=g |> project({id:g.id,child:a.site_name,parent:b.site_name});
+            rows |> order_by(asc(rows.id)) |> top(10)`),[
+            {id:'b',child:'child',parent:'parent'}, {id:'c',child:null,parent:'parent'}
+        ]);
+        const matches = sites+`
+            let refs=b |> project({key:b.parent_site_id});
+            let rows=a |> filter(exists(a.site_id,refs.key)) |> project({name:a.site_name});
+            rows |> order_by(asc(rows.name)) |> top(10)`;
+        assert.deepEqual(run(matches),[{name:'parent'}]);
+        assert.throws(()=>run(matches.replace('a.site_id','a.site_name')),/业务类型或编码/);
+        const fallback = sites+`
+            let rows=a |> filter(((a.site_name=="parent") |> or(a.parent_site_id==a.parent_site_id)) |> unwrap_or(False))
+                |> project({id:a.site_id});
+            rows |> order_by(asc(rows.id)) |> top(10)`;
+        assert.deepEqual(run(fallback),[{id:'a'},{id:'c'}]);
         const expanded = `let d=from(ic::ServerDevice::SOURCE);
             let f=from(ic::ServerFan::SOURCE);
             let rows=d |> connect(allow_none(ic::FAN_PARENT_SERVER),f,d)
@@ -154,7 +174,7 @@ try {
         const expected = [{label:null,value:80},{label:'current',value:50}];
         assert.deepEqual(run(ranked), expected);
         assert.deepEqual(run(ranked.replace('label:dev.name','label:$.name')),expected);
-        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /Unknown grouped column missing.*Group aliases.*device.*Input columns/);
+        assert.throws(()=>run(ranked.replace('group_by(k)','group_by({device:k.device_kpi_res_id})').replace('id:g.device_kpi_res_id','id:g.missing').replace('name:d.device_name,','').replace('avg(g.', 'avg(k.')), /Unknown grouped column missing.*Group aliases.*device.*唯一确定/);
         assert.deepEqual(run(ranked.replace('avg(g.', 'avg(k.')), expected);
         assert.deepEqual(run(ranked.replaceAll('g.device','g.k.device')),expected);
         assert.deepEqual(run(ranked.replace('group_by(k)','group_by({owner:k})').replaceAll('g.device','g.owner.device')), expected);
