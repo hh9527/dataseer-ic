@@ -125,9 +125,9 @@ try {
             assert.equal(alarmCount(`let g=a |> group_by({owner:deny_none(a.main_device_id)});
                 let refs=g |> project({id:g.owner,n:count()});
                 let matched=refs |> ${op};`, 'key:d.device_id'),2);
-            assert.equal(alarmCount(`let refs=a |> project({tag:a.resource_kind, owner:deny_none(a.main_device_id)});
+            assert.equal(alarmCount(`let refs=a |> project({tag:a.reported_resource_kind, owner:deny_none(a.main_device_id)});
                 let matched=refs |> ${op};`),2);
-            assert.equal(alarmCount(`let g=a |> group_by(deny_none({tag:a.resource_kind,owner:a.main_device_id}));
+            assert.equal(alarmCount(`let g=a |> group_by(deny_none({tag:a.reported_resource_kind,owner:a.main_device_id}));
                 let refs=g |> project({k:g.tag,id:g.owner,n:count()});
                 let matched=refs |> ${op};`),2);
         }
@@ -137,8 +137,8 @@ try {
             (7,'n1','alarm-tenant','system'),(8,'n1','alarm-tenant','SystemService')`);
         assert.deepEqual(run(`data rows=query_remote! {
             let a=from(ic::CurrentAlarm::SOURCE);
-            let systems=a |> filter(deny_none(a.resource_kind == ic::ResourceKind::System));
-            let g=systems |> group_by({kind:deny_none(a.resource_kind)});
+            let systems=a |> filter(deny_none(a.reported_resource_kind == ic::ResourceKind::System));
+            let g=systems |> group_by({kind:deny_none(a.reported_resource_kind)});
             g |> project({kind:g.kind,n:count(),matched:count(a.main_device_id)})
         };answer tree! {Answer [Table(data=rows)]};`),[{kind:{tag:'System'},n:2,matched:0}]);
         db.exec('DELETE FROM T_CURRENT_ALARM WHERE CSN IN (7,8)');

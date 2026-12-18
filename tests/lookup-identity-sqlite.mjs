@@ -15,7 +15,7 @@ let integration;
 const order = 'order_by(desc(r.alarms), asc(r.id))';
 const population = `
     let a = from(ic::CurrentAlarm::SOURCE);
-    let grouped = a |> group_by({dev:deny_none({kind:a.resource_kind, id:a.main_device_id})});
+    let grouped = a |> group_by({dev:deny_none({kind:a.reported_resource_kind, id:a.main_device_id})});
     let r = grouped |> project({kind:grouped.kind, id:grouped.id, alarms:count()});
 `;
 function run(last, count=false) {
@@ -55,7 +55,7 @@ try {
         let grouped_rows=source |> group_by({item:deny_none(source.${key})});
         let counts=grouped_rows |> project({item:grouped_rows.item,n:count()});
         counts |> order_by(desc(counts.n)) |> top(10)`);
-    assert.ok(byDimension('resource_kind').length > 0);
+    assert.ok(byDimension('reported_resource_kind').length > 0);
     assert.ok(byDimension('main_device_id').length > 0);
     const tally = condition => run(`let source=from(ic::CurrentAlarm::SOURCE); let filtered=source |> filter(${condition}); let all=filtered |> group_by({}); all |> project({n:count()})`)[0].n;
     assert.equal(tally("is_some(source.main_device_id)") + tally("is_none(source.main_device_id)"), run("let source=from(ic::CurrentAlarm::SOURCE); let all=source |> group_by({}); all |> project({n:count()})")[0].n);
