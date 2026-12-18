@@ -329,6 +329,7 @@ test-composition: test-dataset test-identity (test-identity "alarm-identity") (t
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
     node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/typed-expression-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
+    node tests/quantity-conversion.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/observations-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
     node tests/link-site-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
 
