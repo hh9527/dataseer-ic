@@ -93,7 +93,7 @@ try {
         }
         // Alignment reads the published device attributes. Complete only the
         // isolated fixture tables using the versioned physical column names.
-        const contract=JSON.parse(readFileSync(new URL('../vendors/lab-ontology/icloud_model/data/generation-contract.json',import.meta.url)));
+        const contract=JSON.parse(readFileSync(new URL('../vendors/lab-ontology/model_ic/data/generation-contract.json',import.meta.url)));
         for(const {table,fields} of contract.model.datasets){
             const names=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c=>c.name));
             if(!names.size)continue;

@@ -57,7 +57,7 @@ function fixture() {
         CREATE TABLE SYS_Fan(id TEXT PRIMARY KEY,parentResId TEXT,name TEXT,unifiedHealthStatus INTEGER);
         INSERT INTO SYS_Fan VALUES ('3','1a','c3',0),('4',NULL,'c4',0);
     `);
-    const contract = JSON.parse(readFileSync(new URL('../vendors/lab-ontology/icloud_model/data/generation-contract.json',import.meta.url)));
+    const contract = JSON.parse(readFileSync(new URL('../vendors/lab-ontology/model_ic/data/generation-contract.json',import.meta.url)));
     for (const {table,fields} of contract.model.datasets) {
         const names = new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(c=>c.name.toLowerCase()));
         if (!names.size) continue;
