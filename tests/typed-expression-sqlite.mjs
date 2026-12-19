@@ -46,14 +46,14 @@ try {
     db.close();
     const {checker, executor, options, close} = await createIntegration({model, database});
     try {
-        const run = body => {
-            const source = 'data r=query_remote! {\n' + body + '\n};answer tree! {Answer [Table(data=r)]};';
+        const run = (body, answer = 'Table(data=r)') => {
+            const source = 'data r=query_remote! {\n' + body + '\n};answer tree! {Answer [' + answer + ']};';
             const checked = check(source, checker, options);
             return resolve(checked, {}, {contextContractId: options.contextContractId, model: executor}).values.r;
         };
         assert.equal(checker.datasets['ic::PonDeviceKpi::SOURCE'].members.ne_unreachable_rate.observation,true);
         const sites = `let a=from(ic::Site::SOURCE); let b=from(ic::Site::SOURCE);`;
-        assert.deepEqual(run('let a=from(ic::Site::SOURCE); a |> count_distinct(a.parent_site_id)'),[{count:1}]);
+        assert.deepEqual(run('let a=from(ic::Site::SOURCE); a |> count_distinct(a.parent_site_id)', 'p [UseValue(ref=r)]'),1);
         const parent = `let links=a |> connect(deny_none(ic::SITE_BELONGS_TO_PARENT_SITE),a,b);`;
         assert.deepEqual(run(sites+parent+`
             let g=links |> group_by({id:a.site_id});

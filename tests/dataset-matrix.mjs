@@ -106,7 +106,7 @@ function suite(integration) {
             if (expected instanceof RegExp) assert.fail('unexpected acceptance');
             const result = resolve(program, {}, {contextContractId:integration.options.contextContractId,model:integration.executor});
             phase = 'values';
-            expected(result.values.r,result);
+            expected(result.values.r,result,program);
             executed++;
         } catch (error) {
             const rejection = phase==='execute' ? expected.runtime : phase==='check' ? expected : undefined;
@@ -353,7 +353,21 @@ function suite(integration) {
     test('calendar-zoned',dayGroups('calendar_bucket(projected.t,CalendarUnit::Day,zone)'),
         rows=>assert.equal(rows[0].id,'2025-12-31T16:00:00.000Z'),undefined,'data zone=TimeZone("Asia/Shanghai");');
     test('calendar-type',dayGroups('utc_bucket(projected.id,CalendarUnit::Day)'),/DateTimeUtc/);
-    test('C10-boolean',observed+`projected |> filter(is_some(projected.v)) |> filter(${present})${tally}`,/Option\(Bool\)|可空/);
+    test('C10-boolean',observed+`projected |> filter(is_some(projected.v)) |> filter(${present})${tally}`,(rows,_result,program)=>{
+        assert.deepEqual(rows,[{n:3}]);
+        assert.deepEqual(program.warnings,[]);
+    });
+    test('C10-boolean-negated-warning',observed+`projected |> filter(projected.v != Percent(80.0))${tally}`,(rows,_result,program)=>{
+        assert.deepEqual(rows,[{n:4}]);
+        assert.equal(program.warnings.length,1);
+        assert.equal(program.warnings[0].code,'nullable-negation-predicate');
+    });
+    for(const [policy,n] of [['deny_none',4],['allow_none',5]]) {
+        test('C10-boolean-negated-'+policy,observed+`projected |> filter(${policy}(projected.v != Percent(80.0)))${tally}`,(rows,_result,program)=>{
+            assert.deepEqual(rows,[{n}]);
+            assert.deepEqual(program.warnings,[]);
+        });
+    }
     test('C10-fallback-then-and',observed+`projected |> filter(${present} |> unwrap_or(False) && True)${tally}`,count(3));
     test('C10-narrow',observed+`let ok=projected |> project({v:deny_none(projected.v)});ok |> filter(ok.v>Percent(80.0))${tally}`,count(3));
     for(const [operator,constant,noneFalse,noneTrue] of [['||','True',5,5],['||','False',3,4],['&&','True',3,4],['&&','False',0,0]]) {
@@ -640,6 +654,21 @@ function suite(integration) {
     test('C26-duplicate',paired,equals([{before:66,after:81}]));
     db.exec("DELETE FROM ServerDeviceKPI WHERE ts LIKE '2025-%' OR resId='4'");
     test('C23-fetched',selectPage,(rows,result)=>assert.match(result.answer,/5\D+2/),'p [UseValue(ref=r.total_count)," of ",UseValue(ref=r.fetched_count)]');
+    // Exact 1..=1 and terminal scalar count / count_distinct probes.
+    test('C37-scalar-count','from(ic::NetworkDevice::SOURCE) |> count()',val=>assert.equal(val,2),'p [UseValue(ref=r)]');
+    test('C37-scalar-count-col','from(ic::NetworkDevice::SOURCE) |> count($.id)',val=>assert.equal(val,2),'p [UseValue(ref=r)]');
+    test('C37-scalar-count-distinct','from(ic::NetworkDevice::SOURCE) |> count_distinct($.id)',val=>assert.equal(val,2),'p [UseValue(ref=r)]');
+    test('C37-into-one','let d=from(ic::NetworkDevice::SOURCE); d |> group_by({}) |> project({total:count(), empty:count_if($.id==ic::DeviceById("missing"))}) |> into_one()',val=>assert.deepEqual(val,{total:2,empty:0}),'p [UseValue(ref=r.total)]');
+    test('C37-into-one-reject-top1','let d=from(ic::NetworkDevice::SOURCE); d |> project({id:$.id}) |> order_by(asc($.id)) |> top(1) |> into_one()',/into_one requires a proven exact bound 1\.\.=1/,'p [UseValue(ref=r.id)]');
+    test('C37-into-one-reject-having','let d=from(ic::NetworkDevice::SOURCE); d |> group_by({}) |> project({n:count()}) |> filter($.n > 0) |> into_one()',/into_one requires a proven exact bound 1\.\.=1/,'p [UseValue(ref=r.n)]');
+    // Short-form relation exists probes.
+    test('C06-short-exists','from(ic::ServerDevice::SOURCE) |> filter(exists(ic::FAN_PARENT_SERVER)) |> project({id:$.id}) |> order_by(asc($.id)) |> top(10)',equals([{id:'1'}]));
+    test('C06-short-anti','from(ic::ServerDevice::SOURCE) |> filter(!exists(ic::FAN_PARENT_SERVER)) |> project({id:$.id}) |> order_by(asc($.id)) |> top(10)',equals([{id:'2'}]));
+    test('C06-short-min2','from(ic::ServerDevice::SOURCE) |> filter(exists(ic::FAN_PARENT_SERVER, is_some($.unified_health_status), 2)) |> project({id:$.id}) |> order_by(asc($.id)) |> top(10)',equals([{id:'1'}]));
+    test('C06-short-min3','from(ic::ServerDevice::SOURCE) |> filter(exists(ic::FAN_PARENT_SERVER, is_some($.unified_health_status), 3)) |> count()',val=>assert.equal(val,0),'p [UseValue(ref=r)]');
+    test('C06-short-nested','from(ic::Site::SOURCE) |> filter(exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE, $.sn == "sn1" && exists(ic::ALARM_MAIN_NETWORK_DEVICE))) |> project({id:$.site_id}) |> order_by(asc($.id)) |> top(10)',equals([{id:'p'}]));
+    test('C06-short-projected','from(ic::NetworkDevice::SOURCE) |> project({id:$.id}) |> filter(exists(ic::NETWORK_DEVICE_LOCATED_AT_SITE, $.site_name == "Site")) |> order_by(asc($.id)) |> top(10)',equals([{id:'n1'},{id:'n2'}]));
+    test('C06-short-self-reject','from(ic::Site::SOURCE) |> filter(exists(ic::SITE_BELONGS_TO_PARENT_SITE)) |> count()',/Self Relation requires exists/,'p [UseValue(ref=r)]');
 
 }
 
