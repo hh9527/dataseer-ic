@@ -23,7 +23,7 @@ const devices = 'from_union!(ic::AbstractDevice,[ic::ServerDevice::SOURCE,ic::St
 const samples = 'from_union!(ic::DeviceMemorySample,[ic::ServerKpi::SOURCE,ic::StorageDeviceKpi::SOURCE])';
 const fans = 'from_union!(ic::Fan,[ic::ServerFan::SOURCE,ic::StorageFan::SOURCE])';
 const latest = `${samples} |> top_per({kind:d.resource_kind,id:d.device_id},desc(d.ts),1)`;
-const threshold = 'deny_none(d.memory_usage>ic::MemoryUtilization(80))';
+const threshold = 'deny_none(d.memory_usage>Percent(80.0))';
 const hot = `${latest} |> filter(${threshold})`;
 const keys = 'kind:d.resource_kind,id:d.device_id';
 const componentKeys = 'kind:d.resource_kind,id:deny_none(d.device_id)';
@@ -145,7 +145,7 @@ function suite(integration) {
         const output = rename ? name+'base' : name;
         let source = `let d=${root}; let ${part}=d ${tail.map(step=>'|> '+step).join(' ')};`;
         if (index===6) {
-            source += `let g=${part} |> group_by({${keys},day:case_when((d.memory_usage>ic::MemoryUtilization(85)) |> unwrap_or(False),1,2)});`;
+            source += `let g=${part} |> group_by({${keys},day:case_when((d.memory_usage>Percent(85.0)) |> unwrap_or(False),1,2)});`;
         }
         const projection = index===6 ? 'kind:g.kind,id:g.id,'+name+'v:g.day' : `${index===5?componentKeys:keys},${name}v:${value}`;
         source += `let ${output}=${index===6?'g':part} |> project({${projection}});`;
@@ -304,7 +304,7 @@ function suite(integration) {
         test('C33-alias-'+name,fanSource+`let a=selected;let m=d |> ${op.replaceAll('selected','a')};`+finish,want,undefined,population);
     }
     test('C33-chain','middle |> group_by({}) |> project({n:count()})',equals([{n:2}]),undefined,
-        population+'data middle=query_remote! {selected |> filter(deny_none(selected.usage > ic::MemoryUtilization(0)))};');
+        population+'data middle=query_remote! {selected |> filter(deny_none(selected.usage > Percent(0.0)))};');
     test('C33-materialized','selected |> group_by({}) |> project({n:count()})',/proven result bound/,'Table(data=selected),Table(data=r)',population);
     const bounded=population.replace('})};','}) |> order_by(asc(x.device_id)) |> top(1)};');
     test('C33-shared','selected |> group_by({}) |> project({n:count()})',(rows,result)=>{
@@ -341,7 +341,7 @@ function suite(integration) {
     }
     test('C33-mixed',observed+`let z=projected |> filter(exists(projected) || projected.id==ic::DeviceById("1"));z${ordered}`,
         rows=>{sameKeys(readings)(rows);assert.deepEqual(Object.keys(rows[0]).sort(),['id','kind','t','v']);});
-    const present='(projected.v>ic::MemoryUtilization(80))';
+    const present='(projected.v>Percent(80.0))';
     const tally = ' |> group_by({}) |> project({n:count()})';
     const count = n=>equals([{n}]);
     for(const [policy,n] of [['deny_none',3],['allow_none',4]]) {
@@ -355,7 +355,7 @@ function suite(integration) {
     test('calendar-type',dayGroups('utc_bucket(projected.id,CalendarUnit::Day)'),/DateTimeUtc/);
     test('C10-boolean',observed+`projected |> filter(is_some(projected.v)) |> filter(${present})${tally}`,/Option\(Bool\)|可空/);
     test('C10-fallback-then-and',observed+`projected |> filter(${present} |> unwrap_or(False) && True)${tally}`,count(3));
-    test('C10-narrow',observed+`let ok=projected |> project({v:deny_none(projected.v)});ok |> filter(ok.v>ic::MemoryUtilization(80))${tally}`,count(3));
+    test('C10-narrow',observed+`let ok=projected |> project({v:deny_none(projected.v)});ok |> filter(ok.v>Percent(80.0))${tally}`,count(3));
     for(const [operator,constant,noneFalse,noneTrue] of [['||','True',5,5],['||','False',3,4],['&&','True',3,4],['&&','False',0,0]]) {
         for(const reverse of [false,true]) {
             const predicate=(reverse?[constant,present]:[present,constant]).join(' '+operator+' ');
@@ -397,7 +397,7 @@ function suite(integration) {
     const daily=`let g=projected |> group_by({kind:projected.kind,id:projected.id});let a=g |> project({v:avg(projected.v)});`;
     test('C13-weighted',observed+'projected |> group_by({}) |> project({v:avg(projected.v)})',equals([{v:81.5}]));
     test('C13-equal',observed+daily+'a |> group_by({}) |> project({v:avg(a.v)})',rows=>assert(Math.abs(rows[0].v-248.5/3)<1e-8));
-    const empty=observed+'let none=projected |> filter(deny_none(projected.v>ic::MemoryUtilization(99)));';
+    const empty=observed+'let none=projected |> filter(deny_none(projected.v>Percent(99.0)));';
     test('C13-empty-global',empty+'none'+tally,count(0));
     test('C13-empty-key',empty+'let g=none |> group_by({id:none.id});let z=g |> project({id:g.id,n:count()});z'+ordered,equals([]));
     const ages = rows=>rows.map(r=>normalize(r.t)).sort();
@@ -412,11 +412,11 @@ function suite(integration) {
     test('C17-expand-first',servers+'let rows=sv'+children+showFans.replace('top(100)','top(1)'),equals([{id:'c1'}]));
     const selectedChildren = `let sk=from(ic::ServerKpi::SOURCE);
         let servers=sk |> connect(deny_none(ic::SERVER_KPI_OF_SERVER)).as!(sv);
-        let s=servers |> top_per(sv,desc(sk.server_kpi_ts_raw),1) |> filter(deny_none(sk.server_memory_sample>ic::MemoryUtilization(80)));
+        let s=servers |> top_per(sv,desc(sk.server_kpi_ts_raw),1) |> filter(deny_none(sk.server_memory_sample>Percent(80.0)));
         let a=s |> connect(deny_none(ic::FAN_PARENT_SERVER)).as!(sf);
         let tk=from(ic::StorageDeviceKpi::SOURCE);
         let stores=tk |> connect(deny_none(ic::STORAGE_DEVICE_HAS_KPI)).as!(st);
-        let t=stores |> top_per(st,desc(tk.ts),1) |> filter(deny_none(tk.memory_usage>ic::MemoryUtilization(80)));
+        let t=stores |> top_per(st,desc(tk.ts),1) |> filter(deny_none(tk.memory_usage>Percent(80.0)));
         let b=t |> connect(deny_none(ic::STORAGE_DEVICE_HAS_STORAGE_FAN)).as!(tf);`;
     const rankedChildren=unionQuery('Fan',selectedChildren,'id:u.component_name');
     test('C18-align-endpoint',rankedChildren,equals([{id:'c3'}]));
@@ -457,13 +457,13 @@ function suite(integration) {
         let z=m |> project({id:x.device_id,title:labels.title});z${ordered}`,titles,undefined,labels);
     test('C25-missing',lookup.replace('kind:e.resource_kind,',''),/kind/);
     const pair=`let a=from(ic::ServerKpi::SOURCE);let b=from(ic::ServerKpi::SOURCE);
-        let both=a |> pair(b) |> filter(deny_none(a.server_memory_sample>ic::MemoryUtilization(80))) |> group_by({before:a,after:b});
+        let both=a |> pair(b) |> filter(deny_none(a.server_memory_sample>Percent(80.0))) |> group_by({before:a,after:b});
         let z=both |> project({before:avg(a.server_memory_sample),after:avg(b.server_memory_sample)});
         z |> order_by(desc(difference(z.after,z.before))) |> top(10)`;
     test('C26-populations',pair,rows=>assert.deepEqual(sorted(rows),sorted([{before:90,after:90},{before:81,after:81}])));
     test('C26-alias',pair.replace('pair(b)','pair(a)'),/independent/);
     for(const [stage,src] of [['model',raw(samples)],['rank',raw(latest)],['union',raw(hot)]]) {
-        test('C29-'+stage,src+'x |> filter(deny_none(x.memory_usage>ic::CpuUtilization(80)))'+tally,/MemoryUtilization|business type/);
+        test('C29-'+stage,src+'x |> filter(deny_none(x.memory_usage>Watts(80.0)))'+tally,/Percent|Watts|Cannot compare|business type/);
     }
     test('C30-projection',servers+'sv |> project({one:sv.bad_one,two:sv.bad_two})',/bad_one[\s\S]*bad_two/);
     test('C30-branches',unionQuery('AbstractDevice','let a=from(ic::ServerKpi::SOURCE);let b=from(ic::StorageDeviceKpi::SOURCE);'),/ServerKpi::SOURCE[\s\S]*StorageDeviceKpi::SOURCE/);
@@ -629,9 +629,9 @@ function suite(integration) {
     test('C15-tie-reverse',tied.replace('desc(projected.t)','asc(projected.t)'),rows=>assert.deepEqual(ages(rows),[1,4]));
     // One subject has both periods, one has an all-null second period, one lacks it.
     // Duplicate the same measured value within one period under a different timestamp.
-    const paired=pair.replace('a.server_memory_sample>ic::MemoryUtilization(80)',
-        'a.server_memory_sample<ic::MemoryUtilization(80)').replace(' |> group_by({before:',
-        ' |> filter(deny_none(b.server_memory_sample>ic::MemoryUtilization(80))) |> group_by({before:');
+    const paired=pair.replace('a.server_memory_sample>Percent(80.0)',
+        'a.server_memory_sample<Percent(80.0)').replace(' |> group_by({before:',
+        ' |> filter(deny_none(b.server_memory_sample>Percent(80.0))) |> group_by({before:');
     db.exec(`INSERT INTO ServerDeviceKPI(resId,tenantId,ts,memUsage) VALUES
         ('2','t','2025-12-31T00:00:00.000Z',66),('3','t','2025-12-31T00:00:00.000Z',42),
         ('4','t','2025-12-31T00:00:00.000Z',46),('4','t','2026-01-02T00:00:00.000Z',NULL)`);
