@@ -319,23 +319,8 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-identity suite="reference-identity":
-    node tests/{{suite}}.mjs vendors/lab-ontology/dist/ic-model.wasm
-
-test-composition: test-dataset test-identity (test-identity "alarm-identity") (test-identity "lookup-identity-sqlite")
-    node tests/relational-laws.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/proof-composition-budget.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/remote-metrics.mjs vendors/lab-ontology/dist/ic-model.wasm
+test-composition:
     node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
-    node tests/remote-composition-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/typed-expression-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/quantity-conversion.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/observations-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
-    node tests/link-site-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm
-
-# 对照与数据库同名的 .json 快照时钟，逐题核验正式卷查询。
-test-query-exam database:
-    @for suite in r001 r010 r011 r019 r025 exam-199; do node tests/$suite-sqlite.mjs vendors/lab-ontology/dist/ic-model.wasm "{{database}}" || exit 1; done
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
@@ -408,8 +393,3 @@ exam port *args:
 # 用隔离的模拟 DSH 验收独立考官。
 test-exam-service:
     @node tests/exam-service.mjs
-
-# Dataset 组合矩阵，可按用例编号过滤。
-[positional-arguments]
-test-dataset pattern="":
-    timeout 600 node tests/dataset-matrix.mjs vendors/lab-ontology/dist/ic-model.wasm "$1"

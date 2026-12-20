@@ -11,7 +11,7 @@ if (command === 'help') {
   enqueue 会话名 _OPENING D2-014 ...
   advance 会话名 ...
   wait [秒数]                       默认 60，0 立即返回
-  answer 会话名 待办ID '{"问题ID":"答复"}'
+  answer 会话名 待办ID '{"问题ID":["p0"]}'
   approve 会话名 待办ID Allow|Reject
   decide '{"items":{"s":{"kind":"Advance"}},"timeout":0}'
   report [会话名 ...]

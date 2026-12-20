@@ -39,7 +39,7 @@ const server = createServer(async (req, res) => {
     case '$events/result':
       assert.equal(args.eventId, pending.eventId);
       if (pending.eventId === 'ask') {
-        assert.equal(args.outcome.value.answers[0].custom, '自行决定');
+        assert.equal(args.outcome.value.answers[0].custom, '容量按 MB 刻度，1 TB = 1000000 MB');
         pending = {type: 'waterfall', event: 'approval/request', agentId: 'mock',
           eventId: 'approve', request: {toolName: 'edit', reason: '确认'}};
         send(pending);
@@ -113,7 +113,8 @@ try {
   const [item] = (await cli('wait', '4')).pending;
   assert.equal(item.context.task_id, 'D2-014');
   await assert.rejects(cli('answer', 's', 'stale', '{}'));
-  await cli('answer', 's', item.item_id, '{"scope":"自行决定"}');
+  await assert.rejects(cli('answer', 's', item.item_id, '{"scope":"自行决定"}'));
+  await cli('answer', 's', item.item_id, '{"scope":["p0"]}');
   const approval = (await cli('wait', '4')).pending[0];
   assert.equal(approval.kind, 'Approval');
   await assert.rejects(cli('approve', 's', approval.item_id, 'Maybe'));
