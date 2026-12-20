@@ -193,12 +193,10 @@ install-profile deploy_port role="candidate":
     fi
 
     # ── 1b. runtime：锁定 dsh 及其依赖版本 ──────────────────────────────────────
-    # runtime/pnpm-lock.yaml 固定全部解析结果；适配器的本地补丁以 pnpm patch 形式
-    # 记录在 runtime/pnpm-workspace.yaml，安装时按补丁哈希自动应用，升级不匹配即报错。
+    # runtime/pnpm-lock.yaml 固定全部解析结果。
     rm -rf "$DSH_HOME_DIR/runtime"
-    mkdir -p "$DSH_HOME_DIR/runtime/patches"
+    mkdir -p "$DSH_HOME_DIR/runtime"
     cp "$REPO_DIR/runtime/package.json" "$REPO_DIR/runtime/pnpm-lock.yaml" "$REPO_DIR/runtime/pnpm-workspace.yaml" "$DSH_HOME_DIR/runtime/"
-    cp "$REPO_DIR/runtime"/patches/*.patch "$DSH_HOME_DIR/runtime/patches/"
     say "安装 runtime 依赖（frozen lockfile）"
     ( cd "$DSH_HOME_DIR/runtime" && pnpm install --frozen-lockfile --reporter=append-only ) || fail "runtime 依赖安装失败"
     # 显式给出 DSH_CMD 时保留调用方指定的命令（测试与特殊环境），否则用锁定版本。
@@ -261,29 +259,21 @@ install-profile deploy_port role="candidate":
       [ -f "$PROFILE_DIR/node_modules/$CLIENT_PACKAGE/package.json" ] || fail '客户端包链接未就位'
     fi
 
-    # ── 9. 模型流式工具入参损坏的重试 ───────────────────────────────────────────
-    # 提供方偶发下发非法 JSON 的工具入参（MALFORMED_RESPONSE）；默认重试码不含它，
-    # 整个回合会作废，该段任务被拖到下一段重做。把它并入有界重试集合即可就地恢复。
-    if grep -qE "^[[:space:]]*-[[:space:]]*id:[[:space:]]*llm-deepseek[[:space:]]*\$" "$PATCH_FILE"; then
-      say "llm-deepseek 重试策略已在 $PATCH_FILE"
-    else
-      say "给 llm-deepseek 追加 MALFORMED_RESPONSE 重试策略"
-      cat >> "$PATCH_FILE" <<'YAML'
-
-    # 模型流式工具入参损坏时按有界重试恢复，避免整轮作废；其余重试条件沿用默认。
-    - id: llm-deepseek
-      config:
-        retryPolicy:
-          mode: normal
-          retryableCodes:
-            - EMPTY_RESPONSE
-            - RATE_LIMIT
-            - SERVER
-            - TIMEOUT
-            - TRANSPORT
-            - MALFORMED_RESPONSE
-    YAML
-    fi
+    # ── 9. 清理旧版 llm-deepseek MALFORMED_RESPONSE 重试覆写 ───────────────────
+    # 0.3.0-rc.4 已将工具入参非法 JSON 拆为 INVALID_TOOL_ARGUMENTS 并默认重试；
+    # 仅移除旧 install-profile 自动写入的精确块，避免覆盖官方默认重试策略。
+    node --input-type=module - "$PATCH_FILE" <<'JS'
+    import {readFileSync, writeFileSync} from 'node:fs';
+    const file = process.argv[2];
+    const existing = readFileSync(file, 'utf8');
+    const legacy = /(?:^|\n)(?:# 模型流式工具入参损坏时按有界重试恢复，避免整轮作废；其余重试条件沿用默认。[ \t]*\n)?- id: llm-deepseek[ \t]*\n  config:[ \t]*\n    retryPolicy:[ \t]*\n      mode: normal[ \t]*\n      retryableCodes:[ \t]*\n        - EMPTY_RESPONSE[ \t]*\n        - RATE_LIMIT[ \t]*\n        - SERVER[ \t]*\n        - TIMEOUT[ \t]*\n        - TRANSPORT[ \t]*\n        - MALFORMED_RESPONSE[ \t]*(?=\n|$)/g;
+    const cleaned = existing.replace(legacy, '\n').replace(/\n{3,}/g, '\n\n');
+    if (cleaned !== existing) {
+      const normalized = cleaned.replace(/^\n+/, '').trimEnd();
+      writeFileSync(file, normalized ? normalized + '\n' : '');
+      console.log('install-profile: 已移除旧版 llm-deepseek MALFORMED_RESPONSE 重试覆写');
+    }
+    JS
 
     if [ "$ROLE" = candidate ]; then say "profile $PROFILE 已注册 preset $PATCH_ID"; fi
     say "  profile 目录：$PROFILE_DIR"

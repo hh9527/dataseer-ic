@@ -65,7 +65,6 @@ function fixture(){
  fs.mkdirSync(path.join(repo,'runtime'),{recursive:true});
  fs.copyFileSync(path.join(REPO,'justfile'),path.join(repo,'justfile'));
  for(const file of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','candidate-profile.patch.yml'])fs.copyFileSync(path.join(REPO,'runtime',file),path.join(repo,'runtime',file));
- fs.cpSync(path.join(REPO,'runtime/patches'),path.join(repo,'runtime/patches'),{recursive:true});
  fs.mkdirSync(path.join(dari,'packages/dsh/node_modules'),{recursive:true});fs.mkdirSync(path.join(dari,'node_modules'));
  fs.cpSync(path.join(REPO,'vendors/dari/packages/dsh/dsh-preset-dari'),path.join(dari,'packages/dsh/dsh-preset-dari'),{recursive:true,filter:p=>path.basename(p)!=='node_modules'});
  fs.mkdirSync(path.join(dari,'scripts'));
@@ -98,7 +97,7 @@ test('install-profile refreshes releases, links current bundles and preserves us
   const workspace=path.join(target,'demo-ws'),patch=path.join(target,'profiles/web/cordis.patch.yml');
   fs.writeFileSync(path.join(workspace,'analysis.dari'),'# user analysis\n');
   fs.writeFileSync(path.join(target,'.ctrl'),'checkpoint');
-  fs.appendFileSync(patch,'\n# user setting\n');
+  fs.appendFileSync(patch,`\n# user setting\n\n# 模型流式工具入参损坏时按有界重试恢复，避免整轮作废；其余重试条件沿用默认。\n- id: llm-deepseek\n  config:\n    retryPolicy:\n      mode: normal\n      retryableCodes:\n        - EMPTY_RESPONSE\n        - RATE_LIMIT\n        - SERVER\n        - TIMEOUT\n        - TRANSPORT\n        - MALFORMED_RESPONSE\n`);
   const previous=manifest(target);
   previous.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-voice-input-bundle');
   fs.writeFileSync(path.join(target,'profiles/web/package.json'),JSON.stringify(previous));
@@ -117,8 +116,10 @@ test('install-profile refreshes releases, links current bundles and preserves us
   const yaml=fs.readFileSync(patch,'utf8');
   assert(yaml.includes('# user config')&&yaml.includes('# user setting'));
   assert(!yaml.split('\n').some(line=>line.trim()==='[]'));
-  assert.equal(yaml.split('id: llm-deepseek\n').length-1,1);assert(yaml.includes('MALFORMED_RESPONSE'));
+  assert(!yaml.includes('id: llm-deepseek\n'));assert(!yaml.includes('MALFORMED_RESPONSE'));
   assert.equal(yaml.split('# BEGIN dataseer-ic candidate profile').length-1,1);
+  assert.match(yaml,/id: preset-chat\n  disabled: true/);
+  assert(!yaml.includes('cordis-inspect-providers'));
   assert.match(yaml,/id: skill-office\n  disabled: true/);
   assert.match(yaml,/includeHarnessIdentity: false/);
   assert(!yaml.includes('id: preset-dari\n'),'The preset patch belongs to its package, not the profile patch');
@@ -256,7 +257,7 @@ test('only touching .ctrl restarts the isolated fake runtime',{skip:!realWatcher
 });
 
 
-test('run-exam starts the examiner profile with the shared patched runtime',()=>{
+test('run-exam starts the examiner profile with the shared locked runtime',()=>{
  const f=fixture();try{
   const scripts=path.join(f.repo,'scripts');
   fs.mkdirSync(scripts);
@@ -265,8 +266,8 @@ test('run-exam starts the examiner profile with the shared patched runtime',()=>
   const target=f.target('10922',path.join(f.repo,'.deploy/exam'));
   assert.deepEqual(manifest(target).dsh.profile.bundles,['@deepseek-ai/dsh-web-app','@local/dsh-plugin-exam']);
   assert.equal(fs.realpathSync(path.join(target,'profiles/web/node_modules/@local/dsh-plugin-exam')),path.join(f.dari,'dist/dsh-plugin-exam'));
-  for(const file of fs.readdirSync(path.join(f.repo,'runtime/patches'))){
-   assert.deepEqual(fs.readFileSync(path.join(target,'runtime/patches',file)),fs.readFileSync(path.join(f.repo,'runtime/patches',file)));
+  for(const file of ['pnpm-lock.yaml','pnpm-workspace.yaml']){
+   assert.deepEqual(fs.readFileSync(path.join(target,'runtime',file)),fs.readFileSync(path.join(f.repo,'runtime',file)));
   }
   const calls=readCalls(f.log);
   assert(calls.some(call=>call.cmd==='watchexec'&&call.args.includes(path.join(target,'.ctrl'))));

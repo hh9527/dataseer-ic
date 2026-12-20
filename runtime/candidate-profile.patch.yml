@@ -8,6 +8,8 @@
   disabled: true
 - id: preset-minimal
   disabled: true
+- id: preset-chat
+  disabled: true
 - id: preset-ptc
   disabled: true
 - id: preset-cordis
@@ -24,8 +26,6 @@
 - id: workspace-dependencies
   disabled: true
 - id: tool-agent-team
-  disabled: true
-- id: cordis-inspect-providers
   disabled: true
 - id: ui-cordis
   disabled: true
