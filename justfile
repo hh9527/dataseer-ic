@@ -372,7 +372,7 @@ generate-data port *args:
     mkdir -p "$DATA_DIR"
     staging=$(mktemp -d "$DATA_DIR/.generate-XXXXXXXX")
     trap 'rm -rf -- "$staging"' EXIT
-    just --justfile "$PWD/exam/justfile" generate "$staging/generated" "$PWD/vendors/lab-ontology/icloud_model/data/generation-contract.json" "$PWD/vendors/lab-ontology/icloud_model/data/source_catalog.json" "$@"
+    just --justfile "$PWD/exam/justfile" generate "$staging/generated" "$PWD/vendors/lab-ontology/model_ic/data/generation-contract.json" "$PWD/vendors/lab-ontology/model_ic/data/source_catalog.json" "$@"
     node --input-type=module - "$staging/generated" <<'JS'
     import { readFileSync, writeFileSync } from 'node:fs';
     import { join } from 'node:path';
