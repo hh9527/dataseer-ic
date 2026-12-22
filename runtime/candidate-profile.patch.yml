@@ -41,3 +41,9 @@
   disabled: true
 - id: ui-schedule
   disabled: true
+
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoningEffort: low
