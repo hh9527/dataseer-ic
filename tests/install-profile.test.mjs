@@ -158,10 +158,13 @@ test('missing release rejects installation before replacing installed assets',()
 
 test('deploy isolates ports, preserves workspaces and leaves releases intact on build failure',()=>{
  const f=fixture();try{
-  const model=path.join(f.repo,'vendors/lab-ontology/dist/ic-model.wasm');
+  const model=path.join(f.repo,'vendors/lab-ontology/dist/ontology_ic.wasm');
   fs.mkdirSync(path.dirname(model),{recursive:true});
   fs.writeFileSync(model,'old model');
-  fs.writeFileSync(path.join(f.repo,'vendors/lab-ontology/justfile'),"build:\n    printf 'fresh model' > dist/ic-model.wasm\n");
+  const defaults=path.join(path.dirname(model),'ontology_ic','domain-defaults.md');
+  fs.mkdirSync(path.dirname(defaults));
+  fs.writeFileSync(defaults,'# 领域默认口径');
+  fs.writeFileSync(path.join(f.repo,'vendors/lab-ontology/justfile'),"build domain=\"ic\":\n    printf 'fresh model' > dist/ontology_ic.wasm\n");
   writeTool(path.join(f.tools,'cargo'),'#!/bin/sh\nexit 0\n');
   const source=path.join(f.root,'external.sqlite');
   const metadata={anchor_utc:'2026-11-25T02:44:00Z',sha256:hash('sha256','database')};
@@ -180,8 +183,9 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
    const deployed = JSON.parse(fs.readFileSync(path.join(target,'demo-ws/dari.json')));
    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'../exam_ws/dari.json'))),deployed);
    assert.equal(deployed.dataFile,path.join(target,'db.sqlite'));
-   assert.equal(deployed.model,path.join(target,'ic-model.wasm'));
+   assert.equal(deployed.model,path.join(target,'ontology_ic.wasm'));
    assert.equal(fs.readFileSync(deployed.model,'utf8'),'fresh model');
+   assert.equal(fs.readFileSync(path.join(target,'ontology_ic/domain-defaults.md'),'utf8'),'# 领域默认口径');
   }
   assert.equal(fs.readFileSync(path.join(f.repo,'exam/generation.log'),'utf8'),'generated\ngenerated\n');
   assert.equal(readCalls(f.log).filter(c=>c.cmd==='pnpm'&&c.args.join(' ')==='run build').length,2);
@@ -195,15 +199,18 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
   fs.utimesSync(control,checkpoint,checkpoint);
   const otherMtime=fs.statSync(otherControl).mtimeMs;
   fs.writeFileSync(model,'stale build output');
-  fs.writeFileSync(path.join(target,'ic-model.wasm'),'stale deployed model');
+  fs.unlinkSync(defaults);
+  fs.writeFileSync(path.join(target,'ontology_ic/domain-defaults.md'),'# 本地口径');
+  fs.writeFileSync(path.join(target,'ontology_ic.wasm'),'stale deployed model');
   success(f.invoke(['deploy','10924']));
   assert.equal(fs.readFileSync(path.join(workspace,'dari.json'),'utf8'),config);
   assert.equal(fs.readFileSync(path.join(workspace,'analysis.dari'),'utf8'),'# keep');
   assert.equal(fs.readFileSync(control,'utf8'),'checkpoint');
+  assert.equal(fs.readFileSync(path.join(target,'ontology_ic/domain-defaults.md'),'utf8'),'# 本地口径');
   const deployedMtime=fs.statSync(control).mtimeMs;
   assert(deployedMtime>checkpoint.getTime());
   assert.equal(fs.statSync(otherControl).mtimeMs,otherMtime);
-  assert.equal(fs.readFileSync(path.join(target,'ic-model.wasm'),'utf8'),'fresh model');
+  assert.equal(fs.readFileSync(path.join(target,'ontology_ic.wasm'),'utf8'),'fresh model');
   const before=fs.readFileSync(published(target));
   const failed=f.invoke(['deploy','10924'],{FAIL_BUILD:'1'});
   assert.notEqual(failed.status,0);assert.match(failed.stderr,/构建失败/);

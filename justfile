@@ -34,12 +34,13 @@ telora:
     cargo build --release --manifest-path vendors/telora/Cargo.toml
 
 # 构建 IC 模型；编译器固定用 submodule 的 release 二进制。
-build-model: telora
+[positional-arguments]
+build-model domain="ic": telora
     #!/usr/bin/env bash
     set -euo pipefail
     TELORA_BIN="$PWD/vendors/telora/target/release/telora" \
-      just --justfile "$PWD/vendors/lab-ontology/justfile" build
-    ls -l "$PWD/vendors/lab-ontology/dist/ic-model.wasm"
+      just --justfile "$PWD/vendors/lab-ontology/justfile" build "$1"
+    ls -l "$PWD/vendors/lab-ontology/dist/ontology_$1.wasm"
 
 # 构建并安装端口独立的部署，刷新由 run.sh 管理的服务。
 [positional-arguments]
@@ -53,9 +54,13 @@ deploy deploy_port model="" data="":
     # 部署产物属于使用方项目：默认放在调用者当前目录的 .deploy 下，可用 DEPLOY_ROOT 指定。
     DEPLOY_ROOT="${DEPLOY_ROOT:-$PWD/.deploy}"
     DEPLOY_DIR="$DEPLOY_ROOT/$DEPLOY_PORT/dsh"
+    if [[ -n "$MODEL" && -z "${DARI_DOMAIN:-}" && "${MODEL##*/}" =~ ^ontology_([A-Za-z_][A-Za-z0-9_]*)\.wasm$ ]]; then
+      DOMAIN="${BASH_REMATCH[1]}"
+    fi
+    [[ "$DOMAIN" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "deploy: 无效的领域名 $DOMAIN" >&2; exit 1; }
     if [[ -z "$MODEL" ]]; then
-      just build-model
-      MODEL="$PWD/vendors/lab-ontology/dist/ic-model.wasm"
+      just build-model "$DOMAIN"
+      MODEL="$PWD/vendors/lab-ontology/dist/ontology_$DOMAIN.wasm"
     fi
     [[ -f "$MODEL" ]] || { printf 'deploy: 找不到模型 %s，请先运行 just build-model\n' "$MODEL" >&2; exit 1; }
     if [[ -z "$DATAFILE" ]]; then
@@ -68,9 +73,9 @@ deploy deploy_port model="" data="":
     just build-dsh-dari
     mkdir -p "$DEPLOY_DIR"
     node --input-type=module - "$DEPLOY_DIR" "$MODEL" "$DATAFILE" "$DOMAIN" <<'JS'
-    import { copyFileSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+    import { constants, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
     import { createHash } from 'node:crypto';
-    import { join, resolve } from 'node:path';
+    import { join, parse, resolve } from 'node:path';
 
     const [directory, model, source, domain] = process.argv.slice(2);
     const staging = mkdtempSync(join(directory, '.data-'));
@@ -89,9 +94,13 @@ deploy deploy_port model="" data="":
       const examWorkspace = resolve(directory, "../exam_ws");
       mkdirSync(workspace, { recursive: true });
       mkdirSync(examWorkspace, { recursive: true });
-      const config = { version: 1, domain, model: resolve(directory, 'ic-model.wasm'), dataFile: resolve(directory, 'db.sqlite') };
+      const config = { version: 1, domain, model: resolve(directory, `ontology_${domain}.wasm`), dataFile: resolve(directory, 'db.sqlite') };
       writeFileSync(join(staging, 'db.sqlite.json'), JSON.stringify(metadata, null, 2) + '\n');
-      copyFileSync(model, join(staging, 'ic-model.wasm'));
+      copyFileSync(model, join(staging, 'model.wasm'));
+      const sourceModel = parse(model);
+      const defaults = join(sourceModel.dir, sourceModel.name, 'domain-defaults.md');
+      const stagedDefaults = join(staging, 'domain-defaults.md');
+      if (existsSync(defaults)) copyFileSync(defaults, stagedDefaults);
       const configText = JSON.stringify(config, null, 2) + '\n';
       writeFileSync(join(staging, 'dari.json'), configText);
       writeFileSync(join(staging, 'exam-dari.json'), configText);
@@ -99,7 +108,13 @@ deploy deploy_port model="" data="":
         renameSync(copy, config.dataFile);
         renameSync(join(staging, 'db.sqlite.json'), config.dataFile + '.json');
       }
-      renameSync(join(staging, 'ic-model.wasm'), config.model);
+      renameSync(join(staging, 'model.wasm'), config.model);
+      const overrideDir = join(directory, `ontology_${domain}`);
+      const installedDefaults = join(overrideDir, 'domain-defaults.md');
+      if (existsSync(stagedDefaults) && !existsSync(installedDefaults)) {
+        mkdirSync(overrideDir, { recursive: true });
+        copyFileSync(stagedDefaults, installedDefaults, constants.COPYFILE_EXCL);
+      }
       renameSync(join(staging, 'dari.json'), join(workspace, 'dari.json'));
       renameSync(join(staging, 'exam-dari.json'), join(examWorkspace, 'dari.json'));
     } finally {
@@ -312,7 +327,7 @@ install-profile deploy_port role="candidate":
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
 test-composition:
-    node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ic-model.wasm
+    node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ontology_ic.wasm
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:

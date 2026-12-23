@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `vendors/telora` | 编译器（Rust），把领域模型编成 wasm |
-| `vendors/lab-ontology` | IC 领域模型定义，产物 `dist/ic-model.wasm` |
+| `vendors/lab-ontology` | IC 领域模型定义，产物 `dist/ontology_ic.wasm` |
 | `vendors/dari` | 引擎与 DSH 插件（`packages/dsh/*` 发布插件制品） |
 | `runtime/` | DSH 运行时版本锁定（`pnpm-lock.yaml`）与本地补丁 |
 | `exam/` | 测评子模块：题目、考官方法、工具、IC 数据生成与覆盖检查 |
@@ -16,6 +16,8 @@
 | `.deploy/` | 部署与跑批产物（不入库） |
 
 `runtime/` 是安装输入：`install-profile` 将其中的依赖声明、锁文件和补丁复制到部署目录，使用 `--frozen-lockfile` 安装 DSH 运行时。
+
+模型发布件命名为 `ontology_<领域>.wasm`。模型口径随包发布为同名目录下的 `domain-defaults.md`。首次部署 IC 时会安装 `ontology_ic/domain-defaults.md`，后续部署保留现场已有文件。点读使用该文件的当前正文，删除后对应知识点不再提供。
 
 ## 快速开始
 
