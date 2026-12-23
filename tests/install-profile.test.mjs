@@ -124,10 +124,7 @@ test('install-profile refreshes releases, links current bundles and preserves us
   assert.match(yaml,/includeHarnessIdentity: false/);
   assert(!yaml.includes('id: preset-dari\n'),'The preset patch belongs to its package, not the profile patch');
   assert.deepEqual(fs.readFileSync(path.join(target,'packages/dsh-preset-dari/cordis.patch.yml')),fs.readFileSync(path.join(f.dari,'packages/dsh/dsh-preset-dari/cordis.patch.yml')));
-  for(const name of ['dsh-plugin-dari','dsh-preset-dari']){
-   const pluginPatch=fs.readFileSync(path.join(target,'packages',name,'cordis.patch.yml'),'utf8');
-   assert.match(pluginPatch,/name: ["']@local\/dsh-plugin-dari["']\n[ \t]+config: \{\}/);
-  }
+  assert.deepEqual(fs.readFileSync(path.join(target,'packages/dsh-plugin-dari/cordis.patch.yml')),fs.readFileSync(path.join(f.dari,'dist/dsh-plugin-dari/cordis.patch.yml')));
   assert.deepEqual(fs.readFileSync(path.join(target,'runtime/pnpm-lock.yaml')),fs.readFileSync(path.join(f.repo,'runtime/pnpm-lock.yaml')));
   assert(readCalls(f.log).filter(c=>c.cmd==='pnpm').every(c=>c.args.join(' ')==='install --frozen-lockfile --reporter=append-only'));
   assert(readCalls(f.log).every(c=>c.cmd!=='watchexec'&&c.args[0]!=='web'),'Installation must not launch a service');
@@ -264,6 +261,18 @@ test('run-exam starts the examiner profile with the shared locked runtime',()=>{
   fs.copyFileSync(path.join(REPO,'scripts/capture-token.mjs'),path.join(scripts,'capture-token.mjs'));
   success(f.invoke(['run-exam','10922']));
   const target=f.target('10922',path.join(f.repo,'.deploy/exam'));
+  const patch=path.join(target,'profiles/web/cordis.patch.yml');
+  assert.equal(fs.readFileSync(patch,'utf8'),'# user config\n[]\n');
+  for(const [before,after] of [
+   ['','[]\n'],
+   ['# existing profile','# existing profile\n[]\n'],
+   ['# existing profile\n[]\n','# existing profile\n[]\n'],
+   ['- id: custom\n  config: {}\n','- id: custom\n  config: {}\n'],
+  ]){
+   fs.writeFileSync(patch,before);
+   success(f.invoke(['install-profile','10922','exam']));
+   assert.equal(fs.readFileSync(patch,'utf8'),after);
+  }
   assert.deepEqual(manifest(target).dsh.profile.bundles,['@deepseek-ai/dsh-web-app','@local/dsh-plugin-exam']);
   assert.equal(fs.realpathSync(path.join(target,'profiles/web/node_modules/@local/dsh-plugin-exam')),path.join(f.dari,'dist/dsh-plugin-exam'));
   for(const file of ['pnpm-lock.yaml','pnpm-workspace.yaml']){

@@ -214,7 +214,7 @@ install-profile deploy_port role="candidate":
     [ -f "$MANIFEST" ] || fail "没有 profile 清单 $MANIFEST"
     [ -f "$PATCH_FILE" ] || : > "$PATCH_FILE"
     # 模板里的 [] 是空占位；一旦要追加条目就必须去掉，否则 [] 与列表并存是非法 YAML。
-    if grep -qxE '^[[:space:]]*\[\][[:space:]]*$' "$PATCH_FILE"; then
+    if [ "$ROLE" = candidate ] && grep -qxE '^[[:space:]]*\[\][[:space:]]*$' "$PATCH_FILE"; then
       tmp="$(mktemp "${PATCH_FILE}.XXXXXX")"
       grep -vxE '^[[:space:]]*\[\][[:space:]]*$' "$PATCH_FILE" > "$tmp" || true
       cat "$tmp" > "$PATCH_FILE"; rm -f "$tmp"
@@ -251,14 +251,6 @@ install-profile deploy_port role="candidate":
     JS
     fi
 
-    say "安装 profile $PROFILE 的依赖"
-    DSH_HOME="$DSH_HOME_DIR" "${DSH_ARR[@]}" plugin --profile "$PROFILE" install \
-      || fail "profile $PROFILE 的依赖安装失败"
-    [ -f "$PROFILE_DIR/node_modules/$PACKAGE/package.json" ] || fail '插件链接未就位'
-    if [ "$ROLE" = candidate ]; then
-      [ -f "$PROFILE_DIR/node_modules/$CLIENT_PACKAGE/package.json" ] || fail '客户端包链接未就位'
-    fi
-
     # ── 9. 清理旧版 llm-deepseek MALFORMED_RESPONSE 重试覆写 ───────────────────
     # 0.3.0-rc.4 已将工具入参非法 JSON 拆为 INVALID_TOOL_ARGUMENTS 并默认重试；
     # 仅移除旧 install-profile 自动写入的精确块，避免覆盖官方默认重试策略。
@@ -267,13 +259,23 @@ install-profile deploy_port role="candidate":
     const file = process.argv[2];
     const existing = readFileSync(file, 'utf8');
     const legacy = /(?:^|\n)(?:# 模型流式工具入参损坏时按有界重试恢复，避免整轮作废；其余重试条件沿用默认。[ \t]*\n)?- id: llm-deepseek[ \t]*\n  config:[ \t]*\n    retryPolicy:[ \t]*\n      mode: normal[ \t]*\n      retryableCodes:[ \t]*\n        - EMPTY_RESPONSE[ \t]*\n        - RATE_LIMIT[ \t]*\n        - SERVER[ \t]*\n        - TIMEOUT[ \t]*\n        - TRANSPORT[ \t]*\n        - MALFORMED_RESPONSE[ \t]*(?=\n|$)/g;
-    const cleaned = existing.replace(legacy, '\n').replace(/\n{3,}/g, '\n\n');
+    let cleaned = existing.replace(legacy, '\n');
     if (cleaned !== existing) {
-      const normalized = cleaned.replace(/^\n+/, '').trimEnd();
-      writeFileSync(file, normalized ? normalized + '\n' : '');
       console.log('install-profile: 已移除旧版 llm-deepseek MALFORMED_RESPONSE 重试覆写');
     }
+    if (cleaned.split('\n').every(line => /^\s*(?:#.*)?$/.test(line))) {
+      cleaned += (cleaned && !cleaned.endsWith('\n') ? '\n' : '') + '[]\n';
+    }
+    if (cleaned !== existing) writeFileSync(file, cleaned);
     JS
+
+    say "安装 profile $PROFILE 的依赖"
+    DSH_HOME="$DSH_HOME_DIR" "${DSH_ARR[@]}" plugin --profile "$PROFILE" install \
+      || fail "profile $PROFILE 的依赖安装失败"
+    [ -f "$PROFILE_DIR/node_modules/$PACKAGE/package.json" ] || fail '插件链接未就位'
+    if [ "$ROLE" = candidate ]; then
+      [ -f "$PROFILE_DIR/node_modules/$CLIENT_PACKAGE/package.json" ] || fail '客户端包链接未就位'
+    fi
 
     if [ "$ROLE" = candidate ]; then say "profile $PROFILE 已注册 preset $PATCH_ID"; fi
     say "  profile 目录：$PROFILE_DIR"
