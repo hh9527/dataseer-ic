@@ -199,6 +199,13 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
   fs.utimesSync(control,checkpoint,checkpoint);
   const otherMtime=fs.statSync(otherControl).mtimeMs;
   fs.writeFileSync(model,'stale build output');
+  const installed=path.join(target,'ontology_ic/domain-defaults.md');
+  fs.writeFileSync(defaults,'# 更新后的口径');
+  success(f.invoke(['deploy','10924']));
+  assert.equal(fs.readFileSync(installed,'utf8'),'# 更新后的口径');
+  fs.writeFileSync(installed,'# 现场定制');
+  success(f.invoke(['deploy','10924']));
+  assert.equal(fs.readFileSync(installed,'utf8'),'# 现场定制');
   fs.unlinkSync(defaults);
   fs.writeFileSync(path.join(target,'ontology_ic/domain-defaults.md'),'# 本地口径');
   fs.writeFileSync(path.join(target,'ontology_ic.wasm'),'stale deployed model');

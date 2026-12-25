@@ -73,7 +73,7 @@ deploy deploy_port model="" data="":
     just build-dsh-dari
     mkdir -p "$DEPLOY_DIR"
     node --input-type=module - "$DEPLOY_DIR" "$MODEL" "$DATAFILE" "$DOMAIN" <<'JS'
-    import { constants, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+    import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
     import { createHash } from 'node:crypto';
     import { join, parse, resolve } from 'node:path';
 
@@ -111,9 +111,19 @@ deploy deploy_port model="" data="":
       renameSync(join(staging, 'model.wasm'), config.model);
       const overrideDir = join(directory, `ontology_${domain}`);
       const installedDefaults = join(overrideDir, 'domain-defaults.md');
-      if (existsSync(stagedDefaults) && !existsSync(installedDefaults)) {
+      if (existsSync(stagedDefaults)) {
         mkdirSync(overrideDir, { recursive: true });
-        copyFileSync(stagedDefaults, installedDefaults, constants.COPYFILE_EXCL);
+        const baseline = join(overrideDir, '.domain-defaults.sha256');
+        const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+        const prior = existsSync(baseline) ? readFileSync(baseline, 'utf8').trim() : process.env.PREVIOUS_DEFAULTS_SHA256;
+        const current = existsSync(installedDefaults) ? hash(installedDefaults) : undefined;
+        const next = hash(stagedDefaults);
+        if (!current || current === prior || current === next) {
+          renameSync(stagedDefaults, installedDefaults);
+          writeFileSync(baseline, next + '\n');
+        } else {
+          console.warn('deploy: 保留现场口径，请核对与发布版的差异', installedDefaults);
+        }
       }
       renameSync(join(staging, 'dari.json'), join(workspace, 'dari.json'));
       renameSync(join(staging, 'exam-dari.json'), join(examWorkspace, 'dari.json'));
