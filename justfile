@@ -400,3 +400,8 @@ exam port *args:
 # 用隔离的模拟 DSH 验收独立考官。
 test-exam-service:
     @node tests/exam-service.mjs
+
+# 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
+[positional-arguments]
+test-reference-sql port output pattern='.':
+    node tests/reference-sql.mjs vendors/lab-ontology/dist/ontology_ic.wasm {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
