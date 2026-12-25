@@ -1,5 +1,13 @@
 # 分组、聚合、排名与结果形态审计
 
+## 当前入口
+
+`query/src/surface.ts` 传递语法树、外部类型和源码位置。`ontology/src/surface_query.telora` 解析依赖和块内作用域，构造模型检查所需的计划。Dari 从 `compile_query` 接收类型证据和执行计划。当前验收见 [RFC 0005](../rfcs/0005-ontology-semantic-authority.md)。
+
+## 迁移前审计记录
+
+以下保留当时的实现名称及复现步骤。旧绑定模块、意图编码器和查询检查端口已移除。
+
 查询编译入口为 `vendors/lab-ontology/query/src/compiler.ts`。表中的模型源码位于 `vendors/lab-ontology/ontology/src/`。Ontology 前端负责块内解析、作用域、意图编码与回执核对。Telora 模型针对完整计划裁决，Dari 负责使用结果。
 
 ## 裁决与证据

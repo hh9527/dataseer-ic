@@ -1,5 +1,13 @@
 # 联合与集合证明审计
 
+## 当前入口
+
+`query/src/surface.ts` 传递语法树、外部类型和源码位置。`ontology/src/surface_query.telora` 解析依赖和块内作用域，构造模型检查所需的计划。Dari 从 `compile_query` 接收类型证据和执行计划。当前验收见 [RFC 0005](../rfcs/0005-ontology-semantic-authority.md)。
+
+## 迁移前审计记录
+
+以下保留当时的实现名称及复现步骤。旧绑定模块、意图编码器和查询检查端口已移除。
+
 公共关系的发现、所选成员能否执行该关系、能否按身份消除关联，是三个独立判断。Ontology 的查询前端位于 `vendors/lab-ontology/query/src`，证明与计划生成位于 `vendors/lab-ontology/ontology/src`。模型适配器位于 `vendors/dari/packages/dari-model/src`。
 
 在 `vendors/dari` 下执行 `just test-query ../lab-ontology/dist/ontology_ic.wasm`。`tests/semantic-unions.ts` 对同一模型扰动前端视图，检查模型能否独立裁决。以下基线为 Dari `872fd79`。
