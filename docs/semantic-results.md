@@ -2,7 +2,7 @@
 
 ## 当前入口
 
-`query/src/surface.ts` 传递语法树、外部类型和源码位置。`ontology/src/surface_query.telora` 解析依赖和块内作用域，构造模型检查所需的计划。Dari 从 `compile_query` 接收类型证据和执行计划。当前验收见 [RFC 0005](../rfcs/0005-ontology-semantic-authority.md)。
+`query/src/surface.ts` 传递语法树、外部类型和源码位置。`ontology/src/surface_query.telora` 解析依赖和块内作用域，构造模型检查所需的计划。Dari 每份稿件调用一次 `compile_program`，接收查询类型、证据和执行计划。JS 在查询证明完成后检查 `tree!`，展示组件不再向模型发请求。当前验收见 [RFC 0005](../rfcs/0005-ontology-semantic-authority.md)。
 
 ## 迁移前审计记录
 
