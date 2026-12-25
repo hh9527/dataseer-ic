@@ -17,7 +17,7 @@
 
 `runtime/` 是安装输入：`install-profile` 将其中的依赖声明、锁文件和补丁复制到部署目录，使用 `--frozen-lockfile` 安装 DSH 运行时。
 
-模型发布件命名为 `ontology_<领域>.wasm`。模型口径随包发布为同名目录下的 `domain-defaults.md`。首次部署 IC 时会安装 `ontology_ic/domain-defaults.md`，后续部署按上次安装的 SHA-256 更新未修改的文件，保留现场修改并提示核对。旧实例缺少摘要时默认保留差异，可通过 `PREVIOUS_DEFAULTS_SHA256` 指定已核实的旧发布版摘要完成首次迁移。点读使用该文件的当前正文，删除后对应知识点不再提供。
+模型发布件命名为 `ontology_<领域>.wasm`。模型口径随包发布为同名目录下的 `domain-defaults.md`。首次部署 IC 时会安装 `ontology_ic/domain-defaults.md`，后续部署保留现场已有文件。点读使用该文件的当前正文，删除后对应知识点不再提供。
 
 ## 快速开始
 
