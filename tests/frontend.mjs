@@ -221,6 +221,34 @@ console.log(`${files.length - failures.length}/${files.length} reference answers
 assert.deepEqual(failures.slice(0, 5), []);
 assert.equal(request('contract', {}).contract_id, contract.contract_id);
 
+// Compare the side-effect-free expression and tree instructions separately
+// from source offsets, which are bytes in Telora and UTF-16 in the old parser.
+function semantics(node) {
+  if (Array.isArray(node)) return node.map(semantics);
+  if (!node || typeof node !== 'object') return node;
+  if ('Element' in node) return semantics({k:'element', ...node.Element,attrs:node.Element.attrs.map(a=>({k:'field',...a}))});
+  if ('Text' in node) return ['literal',node.Text];
+  if ('Branch' in node) {
+    const {pattern,test,yes,no} = node.Branch;
+    return semantics({k:pattern ? 'iflet' : 'if', name:pattern ?? undefined,test,yes,no});
+  }
+  if (node.k === 'literal') return ['literal',node.value];
+  const keys = ['k','name','op','path','value','left','right','args','fields','items','bindings',
+    'result','base','field','attrs','children','test','yes','no'];
+  return Object.fromEntries(keys.filter(key=>node[key] !== undefined).map(key=>[key,semantics(node[key])]));
+}
+function compareOperations(source,operations,inline,file) {
+  const expected = legacyParse(source).filter(d=>d.k !== 'type' && !inline.includes(d.name));
+  assert.deepEqual(operations.map(b=>b.name),expected.map(d=>d.name),file);
+  for (const [i,binding] of operations.entries()) {
+    const {operation} = binding;
+    const {value} = expected[i];
+    const label = `${file} ${binding.name}`;
+    if (value.k === 'query') assert.equal(operation.Query,binding.name,label);
+    else if (value.k === 'tree') assert.deepEqual(semantics(operation.Tree),semantics([value.root]),label);
+    else assert.deepEqual(semantics(operation.ValueExpr),semantics(value),label);
+  }
+}
 // This service has no database, renderer or message transport. A proof
 // describes parameters and statements without acquiring any runtime data.
 for (const dialect of ['Sqlite','Uql']) {
@@ -254,7 +282,7 @@ for (const dialect of ['Sqlite','Uql']) {
   const rejected = [];
   for (const file of files) {
     const source = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
-    const {batch, diagnostics, parsed, issues} = request('dari.queries', {source, dialect});
+    const {batch, diagnostics, parsed, issues, operations} = request('dari.queries', {source, dialect});
     assert.deepEqual(issues, [], file);
     assert.deepEqual(parsed.inferences.flatMap(d => [...d.errors,...d.components.flatMap(c => c.errors),...d.guards.filter(g => !g.resolved)]), [], file);
     if (!batch?.accepted) {
@@ -267,6 +295,7 @@ for (const dialect of ['Sqlite','Uql']) {
     // independently consumed declaration must have an inferred type.
     const inline = batch.queries.filter(q => !q.result).map(q => q.name);
     assert.deepEqual(parsed.inferences.filter(d => !d.logical).map(d => d.name), inline, file);
+    compareOperations(source,operations,inline,file);
     host.bridge.startProofs();
     check(source, host.checker, host.options);
     const previous = host.bridge.proofs().resolutions.filter(([key]) => JSON.parse(key)[0] === 'compile_program');
@@ -286,13 +315,28 @@ for (const dialect of ['Sqlite','Uql']) {
   assert.deepEqual(rejected.slice(0, 10), []);
 }
 const prove = source => request('dari.queries', {source,dialect:'Sqlite'});
+const sequenceProgram = prove(`
+  data rate = 1 / 2;
+  answer tree! { Answer [if let Some(p) = rate [[p ["值"], []], UseValue(ref = p)] else []] };
+`);
+assert.deepEqual(sequenceProgram.issues,[]);
+const sequenceBranch = sequenceProgram.operations[1].operation.Tree[0].Element.children[0].Branch;
+assert.equal(sequenceBranch.pattern,'p');
+assert.deepEqual(sequenceBranch.test.path,['rate']);
+assert.deepEqual(sequenceBranch.yes.map(x=>x.Element.name),['p','UseValue']);
+assert.deepEqual(sequenceBranch.no,[]);
+for (const src of ['data x = ;','data x = missing;',branch('Invalid []')]) {
+  assert.equal(prove(src).operations,null,src);
+}
 const diagnosticSource = `# 🧭 中文\r\n
 data root = round(True);
 data dependent = root + 1;
 data downstream = dependent + 1;
 data unknown = not_a_function(1);
 answer tree! { Answer [UseValue(ref = downstream), if 1 [] else [Unknown []]] };`;
-const located = prove(diagnosticSource).issues;
+const badProgram = prove(diagnosticSource);
+assert.equal(badProgram.operations,null);
+const located = badProgram.issues;
 assert.deepEqual(located.map(i => [i.code,Buffer.from(diagnosticSource).subarray(i.start_byte,i.end_byte).toString()]), [
   ['declaration-type','round(True)'], ['unresolved-type','not_a_function(1)'], ['condition-type','1'], ['component-type','Unknown'],
 ]);
