@@ -36,6 +36,23 @@ export function testEditor(compiler){
   assert.match(d.message,/原因：.*修复建议：/s);
   assert.throws(()=>compiler.checkProgram(bad),e=>e.diagnostics.length===1&&e.diagnostics[0].expression===word&&e.diagnostics[0].stage==='model');
  }
+ for(const [scan,member] of [
+  ['from(ic::NETWORK_DEVICE as d)','name'],
+  ['from_union!(ic::AbstractDevice + ic::IsManaged, ic::ALL_DEVICES as d)','unified_status'],
+ ]){
+  const draft=`# 中文 🧭\r\ndata rows=query! {${scan} |> project({v:d.})};`;
+  const partial=open(draft);
+  const before=compiler.bridge.stats.requests;
+  const result=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(draft,draft.lastIndexOf('d.')+2)});
+  assert.equal(compiler.bridge.stats.requests,before);
+  assert.ok(result.items.some(i=>i.label===member),JSON.stringify([scan,partial.sourceHints?.size,result.items.slice(0,5)]));
+ }
+ const expired=query.replace('asc($.name)','asc(d.)');
+ open(expired);
+ const beforeExpired=compiler.bridge.stats.requests;
+ const none=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(expired,expired.lastIndexOf('d.')+2)});
+ assert.deepEqual(none.items,[]);
+ assert.equal(compiler.bridge.stats.requests,beforeExpired);
  const broken='# 中文 🧭\ndata x = ;';
  open(broken);
  assert.deepEqual(diagnostics[0].range.start,positionAt(broken,broken.indexOf(';')));

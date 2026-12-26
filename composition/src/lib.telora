@@ -20,7 +20,7 @@ impl service::TransformService for Compiler {
             let batch = match analysis.batch {
                 Some(b) => publication::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
             };
-            Value::Object({batch,operations:codec::encode(analysis.operations),issues:codec::encode(analysis.issues),
+            Value::Object({batch,hints:codec::encode(analysis.hints),operations:codec::encode(analysis.operations),issues:codec::encode(analysis.issues),
                 parsed:codec::encode(analysis.parsed),diagnostics:codec::encode(analysis.diagnostics)})
         } else {
             publication::dispatch(self.model, input)
