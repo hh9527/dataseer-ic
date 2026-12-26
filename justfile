@@ -464,3 +464,10 @@ test-dari-overview model='dist/dari_ic.wasm':
 
 benchmark-frontend model='dist/dari_ic.wasm' mode='':
     node tests/frontend-benchmark.mjs {{quote(model)}} {{quote(mode)}}
+
+[positional-arguments]
+test-deployed-compiler port:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir={{quote(exam_deploy_root)}}/"$1"/dsh
+    node tests/dari-workers.mjs "$dir/ontology_ic.wasm" "$dir/db.sqlite" "$dir/packages/dsh-plugin-dari/lib/index.mjs"

@@ -5,7 +5,7 @@ import {Worker} from 'node:worker_threads';
 import {once} from 'node:events';
 
 const [model,database]=process.argv.slice(2).map(path=>resolve(path));
-const plugin=new URL('../vendors/dari/dist/dsh-plugin-dari/lib/index.mjs',import.meta.url);
+const plugin=process.argv[4]?resolve(process.argv[4]):new URL('../vendors/dari/dist/dsh-plugin-dari/lib/index.mjs',import.meta.url);
 const compiler=new Worker(plugin,{workerData:{dariModelWorker:true,model,dialect:'Sqlite'}});
 const executor=new Worker(plugin,{workerData:{dariExecutionWorker:true,dialect:'Sqlite'}});
 async function request(worker,request){
