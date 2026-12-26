@@ -368,6 +368,14 @@ const independent=prove(`data bad = missing; data dependent = bad + 1;
  data another = round(True); answer tree! {Answer [UseValue(ref=dependent)]};`);
 assert.equal(independent.operations,null);
 assert.deepEqual(independent.issues.map(i=>[i.asset,i.code]),[['bad','unknown-binding'],['another','declaration-type']]);
+const references=prove(`data bad = missing;
+ data dependent = query! {from(ic::NETWORK_DEVICE as d) |> filter(d.name == bad) |> project({id:d.id})};
+ data second = query! {from(ic::NETWORK_DEVICE as d) |> filter(d.name == bad.name) |> project({id:d.id})};
+ data shadow = query! {from(ic::NETWORK_DEVICE as bad) |> project({name:bad.wrong})};
+ data other = query! {from(ic::NETWORK_DEVICE as d) |> filter(d.name == typo) |> project({id:d.id})};`);
+assert.deepEqual(references.issues.map(i=>[i.asset,i.code]),[
+ ['bad','unknown-binding'],['shadow','unknown-model-member'],['other','unknown-external']]);
+assert.equal(references.operations,null);
 const recovered=prove('data ok=42; data x = ; data other = round(True);');
 assert.equal(recovered.operations,null);
 assert.deepEqual(recovered.issues.map(i=>i.code),['syntax','declaration-type']);
