@@ -12,6 +12,25 @@ export async function testQuantityComposition(compiler, run) {
     |> project({cap:convert!(s.capacity, TB)}) |> order_by(desc($.cap)) |> top(5)
   }; answer tree! {Answer [Table(data=page)]};`);
   assert.match(sorted, /TB/);
+  // A window and a relative filter must accept the same measure whether
+  // conversion happens inside the operand or in the upstream projection.
+  const compare = (inline, window) => {
+    const source = inline ? 's.capacity' : 'convert!(s.capacity, TB)';
+    const value = inline ? 'convert!($.v, TB)' : '$.v';
+    const mean = `avg(${value}, $.kind)`;
+    const steps = window
+      ? `project({id:$.id,mean:${mean}}) |> order_by(asc($.id)) |> top(5)`
+      : `filter(deny_none(${value} > ${mean})) |> count()`;
+    return `data rows=query! {
+      from(ic::STORAGE_DEVICE as s) |> filter(is_some(s.capacity))
+      |> project({id:s.id,kind:s.device_type,v:${source}}) |> ${steps}
+    }; answer tree! {Answer [${window ? 'Table(data=rows)' : 'UseValue(ref=rows)'}]};`;
+  };
+  for (const window of [false, true]) {
+    const actual = await run(compare(true, window));
+    assert.equal(actual, await run(compare(false, window)));
+    if (window) assert.match(actual, /TB/);
+  }
   const direct = await run(query('', 'convert!(avg(s.capacity), TB)'));
   assert.match(direct, /TB/);
   for (const [steps, value] of [

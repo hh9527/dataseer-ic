@@ -423,8 +423,23 @@ test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
 test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$5" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$4" external "$3"
 
+# Compile the grammar separately. Only the generated tables and CST views ship.
+[positional-arguments]
+generate-dari-syntax output: telora
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p dist
+    stage=$(mktemp -d dist/.grammar-XXXXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    cp -R vendors/dari/grammar "$stage/dari_grammar"
+    echo '{"version":1,"members":["dari_grammar"],"runtime":{"requestFuel":100000,"memoryLimit":256}}' > "$stage/telora-config.json"
+    compiler=vendors/telora/target/release/telora
+    "$compiler" -C "$stage" lock
+    echo '{"method":"grammar","input":null}' | "$compiler" -C "$stage/dari_grammar" run @src/lib > "$stage/bindings.json"
+    node -e 'const fs=require("node:fs"); const source=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); fs.writeFileSync(process.argv[2],source)' "$stage/bindings.json" "$1"
+
 # 隔离编译组合服务，不覆盖当前部署或独立模型。
-build-composition: telora
+build-composition:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
@@ -434,6 +449,7 @@ build-composition: telora
       cp -R "vendors/lab-ontology/$crate" "$stage/$crate"
     done
     cp -R vendors/dari/telora "$stage/dari"
+    just generate-dari-syntax "$stage/dari/src/syntax.telora"
     cp -R composition "$stage/dari_ic"
     node -e 'const {runtime}=require("./vendors/lab-ontology/telora-config.json"); console.log(JSON.stringify({version:1,members:["ontology_meta","ontology","model_ic","dari","dari_ic"],runtime}))' > "$stage/telora-config.json"
     vendors/telora/target/release/telora -C "$stage" lock
@@ -484,3 +500,7 @@ test-deployed-compiler port:
 [positional-arguments]
 test-membership port model='dist/dari_ic.wasm':
     node tests/membership.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-feature-relations port model='dist/dari_ic.wasm':
+    node tests/feature-relations.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite

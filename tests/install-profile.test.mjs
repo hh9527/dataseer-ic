@@ -159,7 +159,7 @@ test('missing release rejects installation before replacing installed assets',()
 test('deploy isolates ports, preserves workspaces and leaves releases intact on build failure',()=>{
  const f=fixture();try{
   const model=path.join(f.repo,'dist/dari_ic.wasm');
-  for(const dir of ['dist','composition','vendors/dari/telora','vendors/lab-ontology/ontology_meta',
+  for(const dir of ['dist','composition','vendors/dari/telora/src','vendors/dari/grammar','vendors/lab-ontology/ontology_meta',
     'vendors/lab-ontology/ontology','vendors/lab-ontology/model_ic','vendors/telora/target/release']){
    fs.mkdirSync(path.join(f.repo,dir),{recursive:true});
   }
@@ -170,6 +170,7 @@ test('deploy isolates ports, preserves workspaces and leaves releases intact on 
   writeTool(path.join(f.repo,'vendors/telora/target/release/telora'),`#!/bin/sh
 case "$3" in
   lock) exit 0 ;;
+  run) echo '"generated grammar"' ;;
   build) test "$4" = dari_ic && test "$5" = -o && printf 'fresh model' > "$6" ;;
   *) exit 1 ;;
 esac
