@@ -25,6 +25,12 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const address = predicate => `data n=query! {from(ic::NETWORK_DEVICE as d)
+      |> filter(${predicate}) |> count()}; ${answer}`;
+    const exact = address('d.ip_address_ipv4 == ic::Ipv4("10.136.252.182")');
+    assert.equal(await run(exact),await run(address('in_subnet(d.ip_address_ipv4,"10.136.252.182/32")')));
+    assert.throws(() => compiler.compile(exact.replace('10.136','256.136')),/IPv4/);
+    assert.throws(() => compiler.compile(exact.replace('ip_address_ipv4','ip_address')),/String|Ipv4/);
     const expected = await run(direct);
     for (const args of [['id','a','b'],['total_count','""','b'],['fetched_count','a','"excluded"'],['has_boundary_tie','""','"excluded"']]) {
       const source = composed(...args);
