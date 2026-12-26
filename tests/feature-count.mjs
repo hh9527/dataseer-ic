@@ -25,6 +25,9 @@ for (const dialect of ['Sqlite', 'Uql']) {
     const expected = await run('project({c:convert!(s.capacity,TB)}) |> count_distinct($.c)');
     assert.equal(await run('count_distinct(convert!(s.capacity,TB))'), expected);
     assert.equal(await run('project({c:s.capacity}) |> count_distinct(convert!($.c,TB))'), expected);
+    assert.equal(await run('group_by(s) |> count()'),await run('count_distinct(s.id)'));
+    assert.equal(await run('group_by({size:s.capacity}) |> count()'),
+      await run('group_by({size:s.capacity}) |> project({n:count()}) |> count()'));
     const limited = 'project({id:s.id}) |> order_by(asc($.id)) |> top(1)';
     assert.equal(await run(`${limited} |> count_distinct($.id)`), await run(`${limited} |> count()`));
     assert.throws(() => compiler.compile(query(`${limited} |> into_one()`, 'result.id')), /0\.\.=1|至多一行/);

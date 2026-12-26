@@ -42,6 +42,13 @@ for (const dialect of ['Sqlite','Uql']) {
       const required = projected('').replace(column,`${column.split(':')[0]}:deny_none(${expr})`);
       assert.equal(await run(required),await run(direct('|> filter(is_some(k.cpu_usage))')));
     }
+    const grouped = `data result=query! {from(ic::PON_PORT_KPI as k)
+      |> connect(deny_none(k->olt) as d) |> group_by(k)
+      |> project({owner:d.name,port:k.port_name,n:count(),v:latest(k.transmit_optical_power)})
+      |> order_by(asc($.owner),asc($.port)) |> top(5)
+    }; answer tree! {Answer [Table(data=result)]};`;
+    assert.equal(await run(grouped),await run(grouped.replace('group_by(k)','group_by({port:k,owner:d})')));
+    assert.throws(() => compiler.compile(grouped.replace('port:k.port_name','port:k.ts')),/分组键无法唯一确定/);
     const global = before => `data result=query! {${scan} ${before}
       |> group_by({}) |> project({cpu:latest(${before ? '$.x' : 'k.cpu_usage'})}) |> into_one()
     }; answer tree! {Answer [UseValue(ref=result.cpu)]};`;
