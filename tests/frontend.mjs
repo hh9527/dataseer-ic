@@ -1,3 +1,4 @@
+import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { parse as legacyParse } from '../vendors/dari/packages/dari-core/src/syntax.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
 import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
@@ -146,3 +147,49 @@ for (const file of files) {
 console.log(`${files.length - failures.length}/${files.length} reference answers parsed`);
 assert.deepEqual(failures.slice(0, 5), []);
 assert.equal(request('contract', {}).contract_id, contract.contract_id);
+
+// This service has no database, renderer or message transport. A proof
+// describes parameters and statements without acquiring any runtime data.
+for (const dialect of ['Sqlite','Uql']) {
+  const host = await createIntegration({model:process.argv[2],dialect,checkOnly:true});
+  const rejected = [];
+  for (const file of files) {
+    const source = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
+    const {batch, diagnostics} = request('dari.queries', {source, dialect});
+    if (!batch?.accepted) {
+      const issues = [...diagnostics, ...(batch?.queries ?? []).flatMap(q => q.diagnostics)];
+      rejected.push([file, issues.map(d => d.message).slice(0,2)]);
+      continue;
+    }
+    assert.deepEqual(batch.queries.map(q => q.name), legacyParse(source).filter(d => d.value?.k === 'query').map(d => d.name), file);
+    host.bridge.startProofs();
+    check(source, host.checker, host.options);
+    const previous = host.bridge.proofs().resolutions.filter(([key]) => JSON.parse(key)[0] === 'compile_program');
+    host.bridge.resetProofs();
+    assert.equal(previous.length, batch.queries.length ? 1 : 0, file);
+    const expected = previous[0]?.[1];
+    const plans = list => list.map(q => [q.name,q.result?.plan,q.result?.parameters,q.result?.constants,q.result?.dependencies]);
+    assert.deepEqual(plans(batch.queries),plans(expected?.queries ?? []),file);
+    assert.deepEqual(plans(batch.variants),plans(expected?.variants ?? []),file);
+    for (const q of batch.queries) if (q.result) {
+      assert.ok(q.result.plan.sql, file);
+      assert.deepEqual(q.result.evidence.columns, q.result.plan.columns, file);
+    }
+  }
+  await host.close();
+  console.log(`${dialect} ${files.length - rejected.length}/${files.length} query programs proved`);
+  assert.deepEqual(rejected.slice(0, 10), []);
+}
+const prove = source => request('dari.queries', {source,dialect:'Sqlite'});
+const top = 'from(ic::NETWORK_DEVICE as d) |> project({id:d.id}) |> order_by(asc($.id)) |> top(1)';
+const rowsSource = `data rows = query! { ${top} };`;
+for (const conversion of ['rows |> into_opt()', 'into_opt(rows)']) {
+  const {batch} = prove(`${rowsSource} data single = ${conversion};`);
+  assert.equal(batch.variants[0].result.evidence.result_kind,'into_opt');
+}
+const invalid = prove(`data rows = query! { ${top} |> into_one() };`).batch;
+assert.equal(invalid.accepted,false);
+assert.equal(invalid.queries[0].result,null);
+assert.match(JSON.stringify(invalid.queries[0].diagnostics),/exact-row-bound/);
+assert.equal(prove('data x = ;').batch,null);
+assert.equal(prove('data x = missing;').batch,null);
