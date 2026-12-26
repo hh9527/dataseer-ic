@@ -22,6 +22,13 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const ranked = (first) => `data rows=query! {
+      from(ic::NETWORK_DEVICE as d) |> ${first}({key:d.name},asc(d.id),1)
+      |> top_per({key:d.name},asc(d.id),1) |> filter(d.name == "A")
+      |> project({id:d.id}) |> order_by(asc($.id)) |> top(5)
+    }; answer tree! {Answer [Table(data=rows)]};`;
+    compiler.compile(ranked('top_per'));
+    assert.throws(() => compiler.compile(ranked('truncate_per')), /filter may change truncate_per counts/);
     const staged = query('case_when($.n > 0, $.n, 0)', '', '|> project({n:count()})');
     const baseline = await run(staged);
     assert.equal(await run(query('case_when(count() > 0, count(), 0)')), baseline);
