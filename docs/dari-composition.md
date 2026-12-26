@@ -82,3 +82,9 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 `just test-frontend-sql 10924 .deploy/10924/next-frontend-sql` 对两种方言执行新前端生成的计划和树指令。`just test-reference-sql` 继续作为迁移期对照，两条测试共用宿主、数据、时间和结果采集逻辑。输出包含实际数据，仅保存在本地。执行器从查询凭据恢复类型与编码，按运行时上下文绑定参数。编译期间不访问数据库、渲染图表或发送消息。
 
 新前端的图表配置和诊断覆盖仍在扩展。IC 服务加载 `dist/dari_ic.wasm`，部署目录沿用 `ontology_ic.wasm`。组合模块包含 Dari、Ontology 和 model_ic。通用的 `telora-host.wasm` 随宿主提供，负责 WasmGC 接口适配。旧的独立模型没有程序编译接口，无法供新版 IC 服务使用。
+
+## 标量执行信息
+
+Telora 对每个表达式推导逻辑类型、存储类型、可空性和度量。`parsed.inferences` 中的 `scalar` 保留声明结果，`steps` 用源码的 UTF-8 起止位置标识需要特殊执行的子表达式。单位换算、比较和求比的缩放系数、区间重载和时间桶模式由编译器给出。记录、本地表、局部绑定和树条件保留各自子表达式的指令。引用已经计算过的值只继承类型。
+
+`UseValue` 取得当前作用域内的标量契约。即使值来自 `if let Some` 分支，宿主也可以按其量纲呈现。`just test-frontend-execution 10924` 覆盖换算、量纲冲突、时间运算和编译器退出后的分支渲染。`just test-deployed-compiler 10924` 使用已安装的插件和模型验证编译与执行线程的交接。

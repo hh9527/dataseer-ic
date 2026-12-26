@@ -1,3 +1,4 @@
+import {testScalars} from './frontend-scalars.mjs';
 import {testEditor} from './frontend-editor.mjs';
 import {createServiceHandler} from '../vendors/dari/packages/dari/src/service.ts';
 import assert from 'node:assert/strict';
@@ -17,6 +18,7 @@ try {
  // A compile must not consult any of the previous model proof entry points.
  for(const name of ['compileProgram','resolveNavigation','unionFields'])compiler.checker[name]=()=>{throw Error('legacy '+name)};
  testEditor(compiler);
+ await testScalars(compiler);
  const handle=createServiceHandler(compiler);
  const initial=compiler.bridge.stats.requests;
  await assert.rejects(handle({method:'check',source:'data n=1;'}),/One answer/);
@@ -38,6 +40,12 @@ try {
   data fragment = tree! { [] };
   data seq = tree! { [p ["one"], [], p ["two"]] };
   answer tree! {Answer [if contains(day,ctx.now - hours(1)) [p ["inside"]] else []] };`);
+ compile(`data share=ratio(GB(1),MB(2000));
+  answer tree! {Answer [if let Some(fraction)=share [
+    if contains(rolling_range(instant_from_epoch_millis(500),seconds(1)),instant_from_epoch_millis(0)) [
+      UseValue(ref=fraction)
+    ] else []
+  ] else []]};`);
  compile(readFileSync('exam/questions/D1/D1-004.dari','utf8'));
 } finally {await compiler.close()}
 const context={epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'};
@@ -46,7 +54,7 @@ for (const [i,{source,artifact}] of programs.entries()) {
  try {
   const options={model:host.executor,contextContractId:artifact.contextContractId,context,interactiveAnswer:true};
   const answer=await resolve(host.program,i===0?{params:{prefix:'__no_matching_device__'}}:{},options);
-  if(i<2)assert.match(answer.answerHtml,i===0?/empty/:/inside/);
+  if(i<3)assert.match(answer.answerHtml,[/empty/,/inside/,/50(?:\.0+)?%/][i]);
   else {
    const widget=answer.answerWidgets.find(w=>w.interactive==='viewport');
    assert.ok(widget);
