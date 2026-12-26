@@ -342,6 +342,21 @@ const located = badProgram.issues;
 assert.deepEqual(located.map(i => [i.code,Buffer.from(diagnosticSource).subarray(i.start_byte,i.end_byte).toString()]), [
   ['declaration-type','round(True)'], ['unresolved-type','not_a_function(1)'], ['condition-type','1'], ['component-type','Unknown'],
 ]);
+const partlyBound = branch('if missing [UseValue(ref = absent)] else [Grid(cols = 0) [], if 1 [] else []]');
+const partialIssues = prove(partlyBound).issues;
+assert.deepEqual(partialIssues.map(i=>[i.code,Buffer.from(partlyBound).subarray(i.start_byte,i.end_byte).toString()]),[
+  ['unknown-binding','missing'],['unknown-binding','absent'],['condition-type','1'],['component-type','0'],
+]);
+const attributes = branch('p ["设备🧭"], if False [Grid(cols = 9, extra = True) []] else [p(id = "a", id = "b") []]');
+const invalidAttrs = prove(attributes);
+assert.equal(invalidAttrs.operations,null);
+assert.deepEqual(invalidAttrs.issues.map(i=>[i.code,Buffer.from(attributes).subarray(i.start_byte,i.end_byte).toString()]),[
+  ['component-type','9'],['component-type','extra'],['component-type','id'],
+]);
+assert.equal(invalidAttrs.issues[2].start_byte,Buffer.from(attributes).lastIndexOf('id ='));
+const valueAttributes = `data x = 42; ${branch('UseValue(precision = 13, ref = x, format = True)')}`;
+const optionErrors = prove(valueAttributes).issues;
+assert.deepEqual(optionErrors.map(i=>Buffer.from(valueAttributes).subarray(i.start_byte,i.end_byte).toString()),['13','True']);
 const positions = new SourceOffsets(diagnosticSource);
 for (const issue of located) {
   const {start,end} = positions.toChars({start:issue.start_byte,end:issue.end_byte});
