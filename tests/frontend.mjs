@@ -375,6 +375,26 @@ for (const {result} of [...renamed.batch.queries,...renamed.batch.variants]) {
   assert.equal(evidence.result_evidence[0].entity.primary,true);
   for (const [key,value] of Object.entries(evidence)) assert.deepEqual(result.plan[key],value,key);
 }
+for (const [op,limit,code] of [['into_one',1,'exact-row-bound'],['into_opt',2,'optional-row-bound']]) {
+  const source = `data label = "设备"; data rows = query! { ${top.replace('top(1)',`top(${limit})`)} |> ${op}() };`;
+  const {issues} = prove(source);
+  assert.deepEqual(issues.map(i=>i.code),[code]);
+  const [issue] = issues;
+  assert.equal(Buffer.from(source).subarray(issue.start_byte,issue.end_byte).toString(),`${op}()`);
+}
+const multipath = prove(`data rows = query! {
+  from(ic::PHYSICAL_LINK as l) |> connect(allow_none(l->endpoint_sites) as s)
+  |> project({link_id:l.id,site_id:s.id}) |> order_by(asc($.link_id)) |> top(5)
+};`);
+assert.deepEqual(multipath.issues.map(i=>i.code),['multipath-connect-usage']);
+assert.match(multipath.issues[0].suggestion,/filter\(exists/);
+const unordered = prove('data rows = query! { from(ic::NETWORK_DEVICE as d) |> project({id:d.id}) |> fit_to_view() };');
+assert.deepEqual(unordered.issues.map(i=>i.code),['viewport-ordering']);
+assert.match(unordered.issues[0].suggestion,/order_by/);
+const unbounded = prove('data rows = query! { from(ic::NETWORK_DEVICE as d) |> project({id:d.id}) };');
+assert.deepEqual(unbounded.issues.map(i=>i.code),['remote-row-bound']);
+assert.match(unbounded.issues[0].suggestion,/fit_to_view/);
+assert.ok(unbounded.issues[0].suggestion.includes(String(unbounded.issues[0].params.max_rows)));
 const invalid = prove(`data rows = query! { ${top} |> into_one() };`).batch;
 assert.equal(invalid.accepted,false);
 assert.equal(prove(`data rows = query! { ${top} |> into_one() };`).issues[0].code,'exact-row-bound');
