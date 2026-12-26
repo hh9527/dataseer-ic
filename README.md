@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 |---|---|
+| `composition/` | Dari、Ontology 与 model_ic 的组合入口，构建生成 `dist/dari_ic.wasm` |
 | `vendors/telora` | 编译器（Rust），把领域模型编成 wasm |
 | `vendors/lab-ontology` | IC 领域模型定义，产物 `dist/ontology_ic.wasm` |
 | `vendors/dari` | 引擎与 DSH 插件（`packages/dsh/*` 发布插件制品） |
@@ -37,7 +38,7 @@ mise exec -- just deploy 10924
 mise exec -- just run 10924
 ```
 
-`just deploy` 会从当前子模块源码构建 IC 模型和 Dari 插件，并更新端口独立的模型、插件和运行时。安装成功后会通知该端口的 `just run` 监听器重启 DSH Web。首次部署后用 `just run` 在前台启动服务，打开终端打印的访问地址即可体验问数。部署和运行命令需显式指定端口，示例使用 `10924`。
+`just deploy` 默认通过 `just build-composition` 从当前子模块源码构建 IC 组合模块和 Dari 插件，并更新端口独立的模型、插件和运行时。安装成功后会通知该端口的 `just run` 监听器重启 DSH Web。首次部署后用 `just run` 在前台启动服务，打开终端打印的访问地址即可体验问数。部署和运行命令需显式指定端口，示例使用 `10924`。
 
 `just deploy 10924` 会在该端口缺少数据库时调用 `just generate-data 10924`。数据库和元数据分别保存在 `.deploy/10924/dsh/db.sqlite` 和 `.deploy/10924/dsh/db.sqlite.json`。后续部署校验 SHA-256 并复用该端口的数据。主动执行 `just generate-data 10924` 会刷新该端口的数据和 UTC 截至时刻。可通过 `just deploy 10924 <模型> <数据库>` 指定其他来源，数据库旁须有同名的 `.json` 元数据文件。
 
@@ -135,4 +136,4 @@ git submodule update --init --recursive
 
 升级时在子模块的工作分支完成改动与验收，经授权提交后，再在父仓更新对应 gitlink。`exam` 的题目、数据生成与模型契约需要联合核对。
 
-`just build-model` 会先用 `vendors/telora` 重新编编译器，再编模型，保证编译器与插件运行时 ABI 一致；不要用系统里其它版本的 telora 编产物。
+`just build-composition` 使用 `vendors/telora` 固定的编译器构建 IC 组合模块。`just build-model` 生成的独立模型仅适用于模型接口测试，缺少 Dari 程序编译入口。

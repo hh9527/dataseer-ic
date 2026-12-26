@@ -59,8 +59,13 @@ deploy deploy_port model="" data="":
     fi
     [[ "$DOMAIN" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "deploy: 无效的领域名 $DOMAIN" >&2; exit 1; }
     if [[ -z "$MODEL" ]]; then
-      just build-model "$DOMAIN"
-      MODEL="$PWD/vendors/lab-ontology/dist/ontology_$DOMAIN.wasm"
+      if [[ "$DOMAIN" == ic ]]; then
+        just build-composition
+        MODEL="$PWD/dist/dari_ic.wasm"
+      else
+        just build-model "$DOMAIN"
+        MODEL="$PWD/vendors/lab-ontology/dist/ontology_$DOMAIN.wasm"
+      fi
     fi
     [[ -f "$MODEL" ]] || { printf 'deploy: 找不到模型 %s，请先运行 just build-model\n' "$MODEL" >&2; exit 1; }
     if [[ -z "$DATAFILE" ]]; then
@@ -326,7 +331,7 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-composition model="vendors/lab-ontology/dist/ontology_ic.wasm":
+test-composition model="dist/dari_ic.wasm":
     node vendors/dari/tests/v4-integration.ts {{quote(model)}}
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
@@ -429,6 +434,12 @@ build-composition: telora
     node -e 'const {runtime}=require("./vendors/lab-ontology/telora-config.json"); console.log(JSON.stringify({version:1,members:["ontology_meta","ontology","model_ic","dari","dari_ic"],runtime}))' > "$stage/telora-config.json"
     vendors/telora/target/release/telora -C "$stage" lock
     vendors/telora/target/release/telora -C "$stage/dari_ic" build dari_ic -o "$stage/dari_ic.wasm"
+    if [[ -f "$stage/model_ic/domain-defaults.md" ]]; then
+      mkdir -p dist/dari_ic
+      mv "$stage/model_ic/domain-defaults.md" dist/dari_ic/domain-defaults.md
+    else
+      rm -f dist/dari_ic/domain-defaults.md
+    fi
     mv "$stage/dari_ic.wasm" dist/dari_ic.wasm
 
 test-frontend:
@@ -442,8 +453,8 @@ test-dari-types:
 test-dari-workers port model='dist/dari_ic.wasm':
     node tests/dari-workers.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
-test-dari-hydration:
-    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts
+test-dari-hydration model='dist/dari_ic.wasm':
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
 
 test-dari-core:
     npm --prefix vendors/dari test

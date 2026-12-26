@@ -158,13 +158,22 @@ test('missing release rejects installation before replacing installed assets',()
 
 test('deploy isolates ports, preserves workspaces and leaves releases intact on build failure',()=>{
  const f=fixture();try{
-  const model=path.join(f.repo,'vendors/lab-ontology/dist/ontology_ic.wasm');
-  fs.mkdirSync(path.dirname(model),{recursive:true});
+  const model=path.join(f.repo,'dist/dari_ic.wasm');
+  for(const dir of ['dist','composition','vendors/dari/telora','vendors/lab-ontology/ontology_meta',
+    'vendors/lab-ontology/ontology','vendors/lab-ontology/model_ic','vendors/telora/target/release']){
+   fs.mkdirSync(path.join(f.repo,dir),{recursive:true});
+  }
   fs.writeFileSync(model,'old model');
-  const defaults=path.join(path.dirname(model),'ontology_ic','domain-defaults.md');
-  fs.mkdirSync(path.dirname(defaults));
+  const defaults=path.join(f.repo,'vendors/lab-ontology/model_ic/domain-defaults.md');
   fs.writeFileSync(defaults,'# 领域默认口径');
-  fs.writeFileSync(path.join(f.repo,'vendors/lab-ontology/justfile'),"build domain=\"ic\":\n    printf 'fresh model' > dist/ontology_ic.wasm\n");
+  fs.writeFileSync(path.join(f.repo,'vendors/lab-ontology/telora-config.json'),'{}');
+  writeTool(path.join(f.repo,'vendors/telora/target/release/telora'),`#!/bin/sh
+case "$3" in
+  lock) exit 0 ;;
+  build) test "$4" = dari_ic && test "$5" = -o && printf 'fresh model' > "$6" ;;
+  *) exit 1 ;;
+esac
+`);
   writeTool(path.join(f.tools,'cargo'),'#!/bin/sh\nexit 0\n');
   const source=path.join(f.root,'external.sqlite');
   const metadata={anchor_utc:'2026-11-25T02:44:00Z',sha256:hash('sha256','database')};

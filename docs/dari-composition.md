@@ -11,7 +11,7 @@ just test-reference-sql 10924 .deploy/10924/next-n1-raw '.' dist/dari_ic.wasm
 
 `composition` 是服务入口。它把 `model_ic::published` 作为 `ontology::publication::PublishedModel` 传给 Dari。Dari 库不引用具体业务模型。宿主通过原有 `ontology/model` 服务调用 `dari.parse`，输入为源码字符串。返回的 `contract_id` 标识模型契约，`text` 由 CST 还原，`declarations` 和 `errors` 使用 UTF-8 字节偏移，右端不包含在范围内。编辑器使用 UTF-16 偏移，接入前需转换。
 
-当前 `dari.parse` 用于验证语法和错误恢复。语法通过不能代替语义检查。`test-frontend` 直接调用 Telora 前端，`test-composition` 和 `test-reference-sql` 仍由现有 TypeScript 前端发起查询证明。后者读取指定端口的 SQLite 数据，UQL 使用参考执行器。
+当前 `dari.parse` 用于验证语法和错误恢复。语法通过不能代替语义检查。`test-frontend` 直接调用 Telora 前端，`test-composition` 覆盖模型接口和三种方言的 SQL 导出。`test-reference-sql` 仅用于对照旧实现，它读取指定端口的 SQLite 数据，UQL 使用参考执行器。
 
 ## 名称绑定
 
@@ -21,9 +21,9 @@ just test-reference-sql 10924 .deploy/10924/next-n1-raw '.' dist/dari_ic.wasm
 
 ## 标量类型推导进度
 
-`inferences` 按声明顺序返回 `at`、`logical`、`nullable` 和 `errors`。`logical` 为空时没有类型证明，即使诊断列表为空也不能据此执行。当前推导能独立确定的普通标量和树片段的结构类型。查询、宿主和其他复合值依赖留待后续阶段处理。语法有错误时不进入标量检查。
+`inferences` 按声明顺序返回 `at`、`logical`、`nullable` 和 `errors`。`logical` 为空时没有类型证明，即使诊断列表为空也不能据此执行。首次分析确定普通表达式类型和查询参数。查询证明返回后，第二次分析消费结果列和行数证据。语法有错误时不进入标量检查。
 
-Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。`ontology::typed_expression::infer_scalar` 直接接收带类型的操作数，复用查询算子的检查逻辑。非谓词场景必须保留可选值回退的语义。当前没有把检查结果接入执行器。
+Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。`ontology::typed_expression::infer_scalar` 直接接收带类型的操作数，复用查询算子的检查逻辑。非谓词场景必须保留可选值回退的语义。宿主从编译结果恢复运行时类型。
 
 ## tree! 的结果类型 TreeNodes
 
@@ -45,7 +45,7 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 
 返回的 `parsed` 包含语法、绑定和普通表达式分析，`diagnostics` 包含批次级错误。语法或绑定失败时 `batch` 为空。`batch.queries` 按声明顺序给出各查询的证明、诊断和阻塞依赖。仅作为上游关系的查询可以没有独立执行计划。`batch.variants` 包含额外要求的行转换和完整视图，调用方还要检查所需变体的诊断。`batch.accepted` 只表示查询主批次通过，不能授权执行整份程序。
 
-`just test-frontend` 在没有执行器的条件下，分别用 SQLite 和 UQL 对比新入口和迁移前入口的查询计划、参数、常量、依赖与变体。现阶段生产 `check` 仍使用 TypeScript 前端。
+`just test-frontend` 在没有执行器的条件下，分别用 SQLite 和 UQL 对比新入口和迁移前入口的查询计划、参数、常量、依赖与变体。模型集成的 `check`、`prepare`、CLI 和 SQL 导出都调用 `dari.compile`，完整程序必须声明 `answer`。编辑器使用 `dari.queries`，允许片段缺少 `answer`。两者调用同一个程序分析函数。
 
 ## 消费查询结果
 
@@ -59,7 +59,7 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 
 `just test-dari-types` 验证引擎和插件的类型。`just build-dsh-dari` 后运行 `just test-dari-workers 10924 dist/dari_ic.wasm`，检查线程生成结构化克隆产物后退出。独立执行线程验证源码与契约，再生成回答和下一次视口切片。`just test-dari-hydration` 检查签名附件的冷启动与视口恢复。
 
-`just test-reference-sql 10924 .deploy/10924/next-artifact-final '.' dist/dari_ic.wasm` 让仅检查的集成编译源码，再由独立的执行端加载产物，验证执行期间模型请求数不增加。该产物目前仍由生产 TypeScript 前端构造，Telora 的 `dari.queries` 另由 `just test-frontend` 验证。
+`just test-reference-sql 10924 .deploy/10924/next-artifact-final '.' dist/dari_ic.wasm` 让仅检查的集成编译源码，再由独立的执行端加载产物，验证执行期间模型请求数不增加。此命令只在测试中构造迁移前的对照产物。
 
 ## 类型和诊断
 
@@ -73,12 +73,12 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 
 同一份 `dari.queries` 响应的 `operations` 按声明顺序列出供宿主加载的指令。`Query` 按名称引用 `batch.queries` 内已证明的计划，内联关系没有独立执行槽。`ValueExpr` 描述普通表达式，`Tree` 描述有序节点序列。`Branch` 保留判断表达式、可选的模式变量和两个节点序列。空分支是空数组，嵌套序列在编译时展开。生成指令无需读取上下文、执行数据库查询、渲染或投递消息。检查报告错误时，`operations` 为空值。
 
-宿主将这些指令与组件配置、编解码和执行所需的类型信息一起装配。当前 `just test-frontend` 核对所有参考答案的声明顺序、表达式、组件、属性、条件和分支内容。`just test-reference-sql` 仍执行生产编译器的产物。
+宿主将这些指令与组件配置、编解码和执行所需的类型信息一起装配。当前 `just test-frontend` 核对所有参考答案的声明顺序、表达式、组件、属性、条件和分支内容。`just test-frontend-sql` 执行生产编译器的产物。
 
 ## 独立执行 Telora 产物
 
-`just test-frontend-execution 10924` 在检查线程中禁用旧查询证明入口，每份源码发出一次 `dari.queries` 请求。关闭编译器后再加载结构化克隆产物，验证输入槽、可选行、日历、交互回答和翻页。
+`just test-frontend-execution 10924` 在检查线程中禁用旧查询证明入口，每份完整源码发出一次 `dari.compile` 请求。关闭编译器后再加载结构化克隆产物，验证输入槽、可选行、日历、交互回答和翻页。
 
 `just test-frontend-sql 10924 .deploy/10924/next-frontend-sql` 对两种方言执行新前端生成的计划和树指令。`just test-reference-sql` 继续作为迁移期对照，两条测试共用宿主、数据、时间和结果采集逻辑。输出包含实际数据，仅保存在本地。执行器从查询凭据恢复类型与编码，按运行时上下文绑定参数。编译期间不访问数据库、渲染图表或发送消息。
 
-新前端的图表配置和诊断覆盖仍在扩展。独立入口不调用旧检查器，生产服务的入口尚未切换。
+新前端的图表配置和诊断覆盖仍在扩展。IC 服务加载 `dist/dari_ic.wasm`，部署目录沿用 `ontology_ic.wasm`。组合模块包含 Dari、Ontology 和 model_ic。通用的 `telora-host.wasm` 随宿主提供，负责 WasmGC 接口适配。旧的独立模型没有程序编译接口，无法供新版 IC 服务使用。

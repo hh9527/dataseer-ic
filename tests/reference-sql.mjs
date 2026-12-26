@@ -1,3 +1,4 @@
+import {legacyCompile} from './legacy-compiler.mjs';
 // Run with `just test-reference-sql PORT OUTPUT_DIRECTORY [QUESTION_PATTERN]`.
 // The UQL reference executor runs on the same fixture, not a OneQuery server.
 import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -63,7 +64,7 @@ async function run({ host, queries, driver, dialect, recorder }, src) {
   const before = host.bridge.stats.requests;
   let stage = 'check';
   try {
-    const artifact = structuredClone(frontend ? host.compileFrontend(src) : host.compile(src));
+    const artifact = structuredClone(frontend ? host.compile(src) : legacyCompile(host,src,dialect));
     stage = 'load';
     const loaded = createExecution({dialect,[dialect.toLowerCase()]:recorder},artifact,src,host.checker.implementationId);
     const plan = loaded.program;

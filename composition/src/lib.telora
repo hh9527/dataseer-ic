@@ -15,8 +15,8 @@ impl service::TransformService for Compiler {
         let request = codec::decode@[Request](input).unwrap!();
         if request.method == "dari.parse" {
             codec::encode(parse(self.model, codec::decode@[String](request.input).unwrap!()))
-        } else if request.method == "dari.queries" {
-            codec::encode(queries(self.model,codec::decode@[Input](request.input).unwrap!()))
+        } else if request.method == "dari.queries" || request.method == "dari.compile" {
+            codec::encode(queries(self.model,codec::decode@[Input](request.input).unwrap!(),request.method == "dari.compile"))
         } else {
             publication::dispatch(self.model, input)
         }

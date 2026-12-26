@@ -1,3 +1,5 @@
+import {testEditor} from './frontend-editor.mjs';
+import {createServiceHandler} from '../vendors/dari/packages/dari/src/service.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve,resolveWidgetViewport} from '../vendors/dari/packages/dari-core/src/index.ts';
@@ -7,13 +9,23 @@ const compiler=await createIntegration({model,checkOnly:true,dialect:'Sqlite'});
 const programs=[];
 function compile(source){
  const before=compiler.bridge.stats.requests;
- const artifact=structuredClone(compiler.compileFrontend(source));
+ const artifact=structuredClone(compiler.compile(source));
  assert.equal(compiler.bridge.stats.requests-before,1);
  programs.push({source,artifact});
 }
 try {
  // A compile must not consult any of the previous model proof entry points.
  for(const name of ['compileProgram','resolveNavigation','unionFields'])compiler.checker[name]=()=>{throw Error('legacy '+name)};
+ testEditor(compiler);
+ const handle=createServiceHandler(compiler);
+ const initial=compiler.bridge.stats.requests;
+ await assert.rejects(handle({method:'check',source:'data n=1;'}),/One answer/);
+ assert.equal(compiler.bridge.stats.requests,initial+1);
+ const request={method:'check',source:readFileSync('exam/questions/D1/D1-004.dari','utf8')};
+ const result=await handle(request);
+ assert.ok(result.types.some(t=>t.name==='answer'));
+ assert.deepEqual(await handle(request),result);
+ assert.equal(compiler.bridge.stats.requests,initial+2);
  assert.throws(()=>compile('data x = round(True); answer tree! { Answer [] };'),/numeric/);
  assert.throws(()=>compile('answer tree! { Answer [Unknown []] };'),/Unknown component/);
  compile(`type Params = Schema({prefix:String}); data params:Params = input();
