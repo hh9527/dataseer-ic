@@ -11,9 +11,9 @@ import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-ex
 const [model, database, out, pattern = '.'] = process.argv.slice(2);
 if (!out) throw Error('Expected model, database, output directory and optional question pattern');
 const filter = new RegExp(pattern);
-const ids = globSync('exam/questions/D[1-6]/D?-???.md')
-  .map(f => basename(f, '.md')).filter(id => filter.test(id)).sort();
-if (!ids.length) throw Error('No questions selected');
+const questions = globSync('exam/questions/D[1-6]/D?-???.md')
+  .filter(file => filter.test(basename(file, '.md'))).sort();
+if (!questions.length) throw Error('No questions selected');
 mkdirSync(out, { recursive: true, mode: 0o700 });
 const context = {
   epochMillis: Date.parse(process.env.REFERENCE_NOW ?? '2026-12-25T08:00:00Z'),
@@ -90,8 +90,9 @@ const sqlite = await openHost('Sqlite', openSqlite(database));
 const uql = await openHost('Uql', openUqlReferenceExecutor(database));
 let passed = 0;
 try {
-  for (const id of ids) {
-    const src = readFileSync(`exam/reference-anwsers/${id}.dari`, 'utf8');
+  for (const file of questions) {
+    const id = basename(file, '.md');
+    const src = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
     const [a, b] = await Promise.all([run(sqlite, src), run(uql, src)]);
     const problems = [];
     for (const [dialect, r] of [['SQLite', a], ['UQL', b]]) {
@@ -109,5 +110,5 @@ try {
 } finally {
   await Promise.all([sqlite.host.close(), uql.host.close(), sqlite.driver.close()]);
 }
-console.log(`${passed}/${ids.length}`);
-if (passed !== ids.length) process.exitCode = 1;
+console.log(`${passed}/${questions.length}`);
+if (passed !== questions.length) process.exitCode = 1;
