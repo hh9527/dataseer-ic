@@ -22,6 +22,22 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const sample = (predicate, explicit) => `
+      data selected=query! {from(ic::NETWORK_DEVICE as d) |> project({id:d.id})};
+      data rows=query! {
+        from(ic::NETWORK_INTERFACE_KPI as k)
+        |> connect(deny_none(k->port) as p) |> connect(deny_none(p->device) as d)
+        |> filter(${predicate}(d.id,selected.id))
+        |> group_by(${explicit ? '{resource:k,device:d.id}' : 'k'})
+        |> project({match_key:k.res_id,${explicit ? 'device:d.id,' : ''} rate:latest(k.inbound_byte_rate)})
+      };
+      data n=query! {from(rows) |> count()}; answer tree! {Answer [UseValue(ref=n)]};`;
+    for (const predicate of ['exists','!exists']) {
+      assert.equal(await run(sample(predicate,false)),await run(sample(predicate,true)));
+    }
+    assert.throws(() => compiler.compile(sample('exists',false).replace('group_by(k)','group_by({})')
+      .replace('match_key:k.res_id,','')), /分组键|group|grain/);
+    assert.throws(() => compiler.compile(query('sum(s.capacity)').replace('|> group_by({})','')), /group_by\(\{\}\)/);
     const ranked = (first, second = 'top_per', tail = 'filter(d.name == "A")') => `data rows=query! {
       from(ic::NETWORK_DEVICE as d) |> ${first}({key:d.name},asc(d.id),1)
       |> ${second}({key:d.name},asc(d.id),1) |> ${tail}
