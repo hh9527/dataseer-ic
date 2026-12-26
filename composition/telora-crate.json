@@ -1,0 +1,4 @@
+{
+  "name": "dari_ic",
+  "dependencies": ["dari", "model_ic", "ontology"]
+}

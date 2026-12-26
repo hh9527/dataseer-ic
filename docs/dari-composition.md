@@ -1,0 +1,14 @@
+# Dari 与 IC 模型的组合构建
+
+在伞仓执行以下命令。`build-composition` 在 `dist` 下创建临时 Telora workspace，使用子模块固定的编译器、模型运行预算和源码，生成 `dist/dari_ic.wasm`。构建不会替换独立模型或部署文件。
+
+```sh
+just build-composition
+just test-frontend
+just test-composition dist/dari_ic.wasm
+just test-reference-sql 10924 .deploy/10924/next-n1-raw '.' dist/dari_ic.wasm
+```
+
+`composition` 是服务入口。它把 `model_ic::published` 作为 `ontology::publication::PublishedModel` 传给 Dari。Dari 库不引用具体业务模型。宿主通过原有 `ontology/model` 服务调用 `dari.parse`，输入为源码字符串。返回的 `contract_id` 标识模型契约，`text` 由 CST 还原，`declarations` 和 `errors` 使用 UTF-8 字节偏移，右端不包含在范围内。编辑器使用 UTF-16 偏移，接入前需转换。
+
+当前 `dari.parse` 用于验证语法和错误恢复。语法通过不能代替语义检查。`test-frontend` 直接调用 Telora 前端，`test-composition` 和 `test-reference-sql` 仍由现有 TypeScript 前端发起查询证明。后者读取指定端口的 SQLite 数据，UQL 使用参考执行器。

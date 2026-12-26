@@ -326,8 +326,8 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-composition:
-    node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ontology_ic.wasm
+test-composition model="vendors/lab-ontology/dist/ontology_ic.wasm":
+    node vendors/dari/tests/v4-integration.ts {{quote(model)}}
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
@@ -403,5 +403,25 @@ test-exam-service:
 
 # 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
 [positional-arguments]
-test-reference-sql port output pattern='.':
-    node tests/reference-sql.mjs vendors/lab-ontology/dist/ontology_ic.wasm {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
+test-reference-sql port output pattern='.' model="vendors/lab-ontology/dist/ontology_ic.wasm":
+    node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
+
+# 隔离编译组合服务，不覆盖当前部署或独立模型。
+build-composition: telora
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p dist
+    stage=$(mktemp -d dist/.composition-XXXXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    for crate in ontology_meta ontology model_ic; do
+      cp -R "vendors/lab-ontology/$crate" "$stage/$crate"
+    done
+    cp -R vendors/dari/telora "$stage/dari"
+    cp -R composition "$stage/dari_ic"
+    node -e 'const {runtime}=require("./vendors/lab-ontology/telora-config.json"); console.log(JSON.stringify({version:1,members:["ontology_meta","ontology","model_ic","dari","dari_ic"],runtime}))' > "$stage/telora-config.json"
+    vendors/telora/target/release/telora -C "$stage" lock
+    vendors/telora/target/release/telora -C "$stage/dari_ic" build dari_ic -o "$stage/dari_ic.wasm"
+    mv "$stage/dari_ic.wasm" dist/dari_ic.wasm
+
+test-frontend:
+    node tests/frontend.mjs dist/dari_ic.wasm

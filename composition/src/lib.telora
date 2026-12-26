@@ -1,0 +1,29 @@
+use model_ic::{published};
+use dari::{parse};
+use ontology::publication as publication;
+use std::codec as codec;
+use std::http as http;
+use std::transform_service as service;
+use std::value::{Value};
+
+type Request = struct { method: String, input: Value };
+type Compiler = struct { model: publication::PublishedModel };
+
+impl service::TransformService for Compiler {
+    def init = fn(ctx) { {model: published}.ty!(Self) };
+    def transform = fn(self, input) {
+        let request = codec::decode@[Request](input).unwrap!();
+        if request.method == "dari.parse" {
+            codec::encode(parse(self.model, codec::decode@[String](request.input).unwrap!()))
+        } else {
+            publication::dispatch(self.model, input)
+        }
+    };
+};
+
+@service::ServiceCollection
+pub type MainService = struct {
+    @service::ServiceCollection::slot("ontology/model")
+    @http::Routes::post("/ontology/model")
+    model: Compiler,
+};
