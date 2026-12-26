@@ -21,7 +21,7 @@ just test-reference-sql 10924 .deploy/10924/next-n1-raw '.' dist/dari_ic.wasm
 
 ## 标量类型推导进度
 
-`inferences` 按声明顺序返回 `at`、`logical`、`nullable` 和 `errors`。`logical` 为空时没有类型证明，即使诊断列表为空也不能据此执行。首次分析确定普通表达式类型和查询参数。查询证明返回后，第二次分析消费结果列和行数证据。语法有错误时不进入标量检查。
+`inferences` 按声明顺序返回 `at`、`logical`、`nullable` 和 `errors`。`logical` 为空时没有类型证明，即使诊断列表为空也不能据此执行。首次分析确定普通表达式类型和查询参数。查询证明返回后，第二次分析消费结果列和行数证据。完整编译遇到语法错误时停止。编辑模式保留原始字节偏移，只分析带分号且未覆盖错误位置的完整声明。
 
 Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。`ontology::typed_expression::infer_scalar` 直接接收带类型的操作数，复用查询算子的检查逻辑。非谓词场景必须保留可选值回退的语义。宿主从编译结果恢复运行时类型。
 
@@ -43,7 +43,7 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 
 `dari.queries` 接收 `{source, dialect}`，一次提交完整源码。Dari 从 CST 提取查询和普通表达式对结果的需求，调用发布模型的 `compile_program(Program) -> ProgramResult`。查询 AST、证据和计划仍使用 Telora 的 `Value` 表达，模块之间不传 JSON 字符串。跨查询关系、投影和结果的证明由 Ontology 完成。
 
-返回的 `parsed` 包含语法、绑定和普通表达式分析，`diagnostics` 包含批次级错误。语法或绑定失败时 `batch` 为空。`batch.queries` 按声明顺序给出各查询的证明、诊断和阻塞依赖。仅作为上游关系的查询可以没有独立执行计划。`batch.variants` 包含额外要求的行转换和完整视图，调用方还要检查所需变体的诊断。`batch.accepted` 只表示查询主批次通过，不能授权执行整份程序。
+返回的 `parsed` 包含语法、绑定和普通表达式分析，`diagnostics` 包含批次级错误。重复声明导致绑定歧义时 `batch` 为空。单个名称未绑定时仍检查独立声明。编辑器可以使用部分类型进行补全，存在错误时不生成执行指令。`batch.queries` 按声明顺序给出各查询的证明、诊断和阻塞依赖。仅作为上游关系的查询可以没有独立执行计划。`batch.variants` 包含额外要求的行转换和完整视图，调用方还要检查所需变体的诊断。`batch.accepted` 只表示查询主批次通过，不能授权执行整份程序。
 
 `just test-frontend` 在没有执行器的条件下，分别用 SQLite 和 UQL 对比新入口和迁移前入口的查询计划、参数、常量、依赖与变体。模型集成的 `check`、`prepare`、CLI 和 SQL 导出都调用 `dari.compile`，完整程序必须声明 `answer`。编辑器使用 `dari.queries`，允许片段缺少 `answer`。两者调用同一个程序分析函数。
 

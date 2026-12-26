@@ -359,11 +359,19 @@ for (const conversion of ['rows |> into_opt()', 'into_opt(rows)']) {
 }
 const invalid = prove(`data rows = query! { ${top} |> into_one() };`).batch;
 assert.equal(invalid.accepted,false);
-assert.equal(prove(`data rows = query! { ${top} |> into_one() };`).issues[0].code,'model-capability');
+assert.equal(prove(`data rows = query! { ${top} |> into_one() };`).issues[0].code,'exact-row-bound');
 assert.equal(invalid.queries[0].result,null);
 assert.match(JSON.stringify(invalid.queries[0].diagnostics),/exact-row-bound/);
 assert.equal(prove('data x = ;').batch,null);
 assert.equal(prove('data x = missing;').batch,null);
+const independent=prove(`data bad = missing; data dependent = bad + 1;
+ data another = round(True); answer tree! {Answer [UseValue(ref=dependent)]};`);
+assert.equal(independent.operations,null);
+assert.deepEqual(independent.issues.map(i=>[i.asset,i.code]),[['bad','unknown-binding'],['another','declaration-type']]);
+const recovered=prove('data ok=42; data x = ; data other = round(True);');
+assert.equal(recovered.operations,null);
+assert.deepEqual(recovered.issues.map(i=>i.code),['syntax','declaration-type']);
+assert.equal(recovered.parsed.inferences.find(d=>d.name==='ok').logical,'Int');
 const optional = `data row = query! {
   from(ic::ALL_DEVICES as d) |> project({name:d.name, maker:d.manufacturer})
   |> order_by(asc($.name)) |> top(1) |> into_opt()

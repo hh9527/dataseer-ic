@@ -22,11 +22,35 @@ export function testEditor(compiler){
   assert.ok(hover?.contents,word);
  }
  assert.ok(open(query).program.bindings.has('rows'));
+ for(const [bad,word,code] of [
+  [source.replace('d.name','d.missing'),'d.missing','unknown-model-member'],
+  [source.replace('$.name','$.missing'),'$.missing','unknown-projected-column'],
+  [source.replace('$.name','d.name'),'d.name','relation-scope'],
+ ]){
+  open(bad);
+  assert.equal(diagnostics.length,1,JSON.stringify(diagnostics));
+  const [d]=diagnostics,at=bad.lastIndexOf(word);
+  assert.equal(d.code,code,JSON.stringify(d));
+  assert.deepEqual(d.range,{start:positionAt(bad,at),end:positionAt(bad,at+word.length)},JSON.stringify(d));
+  assert.doesNotMatch(d.message,/@model-diag/);
+  assert.match(d.message,/原因：.*修复建议：/s);
+  assert.throws(()=>compiler.checkProgram(bad),e=>e.diagnostics.length===1&&e.diagnostics[0].expression===word&&e.diagnostics[0].stage==='model');
+ }
  const broken='# 中文 🧭\ndata x = ;';
  open(broken);
  assert.deepEqual(diagnostics[0].range.start,positionAt(broken,broken.indexOf(';')));
  const draft='data row = {n:1}; data result = row.;';
- open(draft);
+ const partial=open(draft);
+ assert.equal(partial.program,undefined);
+ assert.ok(partial.partialTypes.get('row').fields.n);
+ const before=compiler.bridge.stats.requests;
  const completion=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(draft,draft.indexOf('row.')+4)});
  assert.ok(completion.items.some(i=>i.label==='n'),JSON.stringify(completion));
+ assert.equal(compiler.bridge.stats.requests,before);
+ const unfinished=query+'\nanswer tree! {Answer [Table(data=rows,spec={columns:[$.]})]};';
+ const recovered=open(unfinished);
+ assert.equal(recovered.program,undefined);
+ assert.ok(recovered.partialTypes.get('rows').inner.fields.name);
+ const columns=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(unfinished,unfinished.lastIndexOf('$.')+2)});
+ assert.deepEqual(columns.items.map(i=>i.label),['name']);
 }
