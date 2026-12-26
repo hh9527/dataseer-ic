@@ -108,6 +108,30 @@ for (const test of ['True', 'False']) {
 }
 const nested = parse(branch('if let Some(n) = 1 / 2 [if n > 0 [] else []] else [if 1 [] else []]'));
 assert.deepEqual(nested.inferences[0].guards.map(g => [g.resolved, g.errors.length]), [[true, 0], [true, 0], [false, 1]]);
+const records = parse(`
+  data n = 1;
+  data row = { n, rate: ratio(n, 2), score: Percent(10) };
+  data copy = row;
+  data adjusted = copy.n + 1;
+  data rate = round(copy.rate);
+  data score = round(row.score);
+  data absent = copy.missing;
+  data duplicate = {n, n: 2};
+`).inferences;
+assert.deepEqual(records.slice(1,6).map(x=>[x.logical,x.nullable]),
+  [['Schema',false],['Schema',false],['Int',false],['Ratio',true],['Percent',false]]);
+assert.match(records[6].errors[0], /unknown record field/);
+assert.match(records[7].errors[0], /duplicate record field/);
+const rounded = parse(`
+  data p = round(Percent(20), 1);
+  data r = round(ratio(1, 2));
+  data n = round(3);
+  data invalid = round(True);
+  data precision = round(Percent(1), 16);
+`).inferences;
+assert.deepEqual(rounded.slice(0,3).map(x=>[x.logical,x.nullable]), [['Percent',false],['Ratio',true],['Float',false]], JSON.stringify(rounded));
+assert.match(rounded[3].errors[0], /numeric/);
+assert.match(rounded[4].errors[0], /precision/);
 const inferred = parse(`
   data x = 1;
   data y = x + 2.0;
@@ -180,6 +204,10 @@ for (const dialect of ['Sqlite','Uql']) {
       continue;
     }
     assert.deepEqual(batch.queries.map(q => q.name), legacyParse(source).filter(d => d.value?.k === 'query').map(d => d.name), file);
+    // A relation used only as another query's input is lowered inline. Every
+    // independently consumed declaration must have an inferred type.
+    const inline = batch.queries.filter(q => !q.result).map(q => q.name);
+    assert.deepEqual(parsed.inferences.filter(d => !d.logical).map(d => d.name), inline, file);
     host.bridge.startProofs();
     check(source, host.checker, host.options);
     const previous = host.bridge.proofs().resolutions.filter(([key]) => JSON.parse(key)[0] === 'compile_program');
