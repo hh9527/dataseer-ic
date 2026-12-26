@@ -1,3 +1,4 @@
+import {testQuantityComposition} from './quantity-composition.mjs';
 import assert from 'node:assert/strict';
 import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 import {createIntegration,createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
@@ -25,6 +26,7 @@ for(const dialect of ['Sqlite','Uql']){
     return result.answer;
    } finally {await host.close()}
   }
+  await testQuantityComposition(compiler, run);
   const other = 'ic::Manufacturer::Other';
   const unknown = 'ic::Manufacturer::Unknown';
   const manufacturer = 'd.manufacturer';
@@ -42,6 +44,8 @@ for(const dialect of ['Sqlite','Uql']){
   }
   const expected=await run(count(`${scan} |> filter(!${a})`+project));
   for(const v of variants)assert.equal(await run(count(v)),expected,v);
+  const peer = `${scan} |> filter(${a} || ${b}) |> project({matched:case_when(${a},True,False)}) |> filter($.matched)`;
+  assert.equal(await run(count(peer)), await run(count(`${scan} |> filter(${a})${project}`)));
   const all=await run(count(`from(ic::NETWORK_DEVICE as d)${project}`).replace(refs,''));
   const both=`from(ic::NETWORK_DEVICE as d) |> filter(${b} || !${b})`;
   assert.equal(await run(count(both+project)),all);
