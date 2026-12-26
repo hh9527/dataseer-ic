@@ -21,6 +21,26 @@ try {
  for(const name of ['compileProgram','resolveNavigation','unionFields'])assert.equal(compiler.checker[name],undefined,name);
  for(const name of ['proofs','startProofs','resetProofs','compileQueryAst','checkWire'])assert.equal(compiler.bridge[name],undefined,name);
  testEditor(compiler);
+ const view = `query! {from(ic::NETWORK_DEVICE as d) |> project({id:d.id,name:d.name,ip:d.ip_address})
+   |> order_by(asc($.id)) |> fit_to_view()}`;
+ const selfLabels=`data rows=${view}; data labels=rows;
+  answer tree! {Answer [Table(data=rows,spec={columns:[$.id,$.ip],value_labels:{id:$.id.lookup!(labels,["name","ip"])}})]};`;
+ compile(selfLabels);
+ assert.throws(()=>compiler.compile(selfLabels.replace('labels=rows',`labels=${view}`)),/presentation-bound/);
+
+ compile(`data labels=[{value:"A",label:"设备甲"},{value:"B",label:"设备乙"}];
+  data names=labels; data found="A".lookup!(names) |> unwrap_or("其他");
+  data rows=table([{id:"B"}]);
+  answer tree! {Answer [UseValue(ref=found),Table(data=rows,spec={value_labels:{id:$.id.lookup!(labels)}})]};`,/设备甲[\s\S]*设备乙/);
+ compile(`data found=lookup!(False,[{value:True,label:7}]) |> unwrap_or(42);
+  answer tree! {Answer [UseValue(ref=found)]};`,/42/);
+ for(const [expr,reason] of [
+  ['lookup!(1,[{value:True,label:"a"}])',/key type/],
+  ['lookup!(1,[{value:1,label:1},{value:2,label:"b"}])',/same type/],
+  ['lookup!(0,[{value:0,label:"a"},{value:-0,label:"b"}])',/duplicate lookup key/],
+  ['lookup!(1,[{value:1+0,label:"b"}])',/static scalar/],
+ ])assert.throws(()=>compiler.compile(`data v=${expr}; answer tree! {Answer []};`),reason);
+
  await testScalars(compiler);
  const handle=createServiceHandler(compiler);
  const initial=compiler.bridge.stats.requests;

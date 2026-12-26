@@ -492,6 +492,9 @@ for (const [spec,pattern] of [
   ['{value_labels: {id: $.id.lookup!(names, ["missing"])}}', /unknown display column/],
   ['{value_labels: {id: $.id.lookup!(names, ["id"])}}', /String columns/],
   ['{value_labels: {id: $.label.lookup!(names)}}', /lookup field/],
+  ['{value_labels: {id: $.id.lookup!([{value:True,label:"one"}])}}', /key type/],
+  ['{value_labels: {id: $.id.lookup!([{value:1,label:5}])}}', /String/],
+  ['{value_labels: {id: $.id.lookup!([{value:1,label:"ok"},{value:1,label:"other"}])}}', /duplicate lookup/],
 ]) {
   const source = `data names = table([{id:1,label:"a"}]); ${branch(`Table(data = names, spec = ${spec})`)}`;
   assert.match(treeErrors(source).join('\n'),pattern,spec);
