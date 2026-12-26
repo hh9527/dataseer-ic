@@ -8,11 +8,11 @@ import {createIntegration,createExecution} from '../vendors/dari/packages/dari-m
 const [model,database]=process.argv.slice(2);
 const compiler=await createIntegration({model,checkOnly:true,dialect:'Sqlite'});
 const programs=[];
-function compile(source){
+function compile(source,expected){
  const before=compiler.bridge.stats.requests;
  const artifact=structuredClone(compiler.compile(source));
  assert.equal(compiler.bridge.stats.requests-before,1);
- programs.push({source,artifact});
+ programs.push({source,artifact,expected});
 }
 try {
  // A compile must not consult any of the previous model proof entry points.
@@ -30,31 +30,47 @@ try {
  assert.equal(compiler.bridge.stats.requests,initial+2);
  assert.throws(()=>compile('data x = round(True); answer tree! { Answer [] };'),/numeric/);
  assert.throws(()=>compile('answer tree! { Answer [Unknown []] };'),/Unknown component/);
- compile(`type Params = Schema({prefix:String}); data params:Params = input();
+ const table=`type Params = Schema({prefix:String}); data params:Params = input();
   data rows = query! { from(ic::NETWORK_DEVICE as d) |> filter(starts_with(d.name, params.prefix))
-   |> project({name:d.name}) |> order_by(asc($.name)) |> top(1) |> into_opt() };
-  data result = map_opt(rows,$.name) |> unwrap_or("empty");
-  answer tree! { Answer [UseValue(ref=result)] };`);
+   |> project({name:d.name}) |> order_by(asc($.name)) |> top(1)`;
+ const project=(tail,projection)=>`${table}${tail} };
+  data result = ${projection} |> unwrap_or("empty");
+  answer tree! { Answer [UseValue(ref=result)] };`;
+ compile(project(' |> into_opt()', 'map_opt(rows,$.name)'), /empty/);
+ for(const projection of ['map_opt(rows |> into_opt(),$.name)','rows |> into_opt() |> map_opt($.name)','map_opt(into_opt(rows),$.name)']) {
+  compile(project('',projection), /empty/);
+ }
+ assert.throws(()=>compile(project('','map_opt(rows,$.name)')),/optional row/);
+ assert.throws(()=>compile(project('','rows |> into_opt() |> map_opt($.missing)')),/unknown result column/);
+ assert.throws(()=>compile(project('','map_opt(rows |> into_opt(),$.name)').replace('top(1)','top(2)')),/cardinality|at most one/);
  compile(`data ctx = context! { now: Context::Now };
   data day = rolling_range(ctx.now, days(1));
   data fragment = tree! { [] };
   data seq = tree! { [p ["one"], [], p ["two"]] };
-  answer tree! {Answer [if contains(day,ctx.now - hours(1)) [p ["inside"]] else []] };`);
+  answer tree! {Answer [if contains(day,ctx.now - hours(1)) [p ["inside"]] else []] };`,/inside/);
  compile(`data share=ratio(GB(1),MB(2000));
   answer tree! {Answer [if let Some(fraction)=share [
     if contains(rolling_range(instant_from_epoch_millis(500),seconds(1)),instant_from_epoch_millis(0)) [
       UseValue(ref=fraction)
     ] else []
-  ] else []]};`);
+  ] else []]};`,/50(?:\.0+)?%/);
  compile(readFileSync('exam/questions/D1/D1-004.dari','utf8'));
 } finally {await compiler.close()}
 const context={epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'};
-for (const [i,{source,artifact}] of programs.entries()) {
+let firstMatch;
+for (const {source,artifact,expected} of programs) {
  const host=createExecution({model,database,dialect:'Sqlite'},artifact,source);
  try {
   const options={model:host.executor,contextContractId:artifact.contextContractId,context,interactiveAnswer:true};
-  const answer=await resolve(host.program,i===0?{params:{prefix:'__no_matching_device__'}}:{},options);
-  if(i<3)assert.match(answer.answerHtml,[/empty/,/inside/,/50(?:\.0+)?%/][i]);
+  const input=source.includes('data params:Params');
+  const answer=await resolve(host.program,input?{params:{prefix:'__no_matching_device__'}}:{},options);
+  if(input){
+   const match=await resolve(host.program,{params:{prefix:''}},options);
+   assert.doesNotMatch(match.answerHtml,/empty/);
+   firstMatch??=match.answerHtml;
+   assert.equal(match.answerHtml,firstMatch);
+  }
+  if(expected)assert.match(answer.answerHtml,expected);
   else {
    const widget=answer.answerWidgets.find(w=>w.interactive==='viewport');
    assert.ok(widget);
