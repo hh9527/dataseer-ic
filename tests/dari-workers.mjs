@@ -6,6 +6,11 @@ import {once} from 'node:events';
 
 const [model,database]=process.argv.slice(2).map(path=>resolve(path));
 const plugin=process.argv[4]?resolve(process.argv[4]):new URL('../vendors/dari/dist/dsh-plugin-dari/lib/index.mjs',import.meta.url);
+// Check the published bundle as well as the behavior of its worker entry points.
+const bundle=readFileSync(plugin,'utf8');
+for(const retired of ['startProofs','replayModel','compileQueryAst','createQuerySession','Missing model resolution','Invalid query export path']){
+  assert.ok(!bundle.includes(retired),`Legacy compiler bundled in DSH: ${retired}`);
+}
 const compiler=new Worker(plugin,{workerData:{dariModelWorker:true,model,dialect:'Sqlite'}});
 const executor=new Worker(plugin,{workerData:{dariExecutionWorker:true,dialect:'Sqlite'}});
 async function request(worker,request){

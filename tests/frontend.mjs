@@ -1,6 +1,6 @@
 import {testDisplay} from '../vendors/dari/tests/frontend-display.mjs';
 import {SourceOffsets} from '../vendors/lab-ontology/query/src/source.ts';
-import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import {createIntegration} from '../vendors/dari/tests/legacy-model.ts';
 import { parse as legacyParse } from '../vendors/dari/packages/dari-core/src/syntax.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
 import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';

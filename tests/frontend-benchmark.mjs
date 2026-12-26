@@ -1,3 +1,4 @@
+import {createIntegration as createLegacy} from '../vendors/dari/tests/legacy-model.ts';
 import {legacyCompile} from './legacy-compiler.mjs';
 import assert from 'node:assert/strict';
 import {globSync,readFileSync,statSync} from 'node:fs';
@@ -16,7 +17,7 @@ if(!mode){
   assert.equal(sources.length,237);
   const rss=()=>Math.round(process.memoryUsage.rss()/1048576);
   const initial=rss(),start=performance.now();
-  const host=await createIntegration({model,dialect:'Sqlite',checkOnly:true});
+  const host=await (mode==='legacy'?createLegacy:createIntegration)({model,dialect:'Sqlite',checkOnly:true});
   try{
     const compile=source=>mode==='legacy'?legacyCompile(host,source,'Sqlite'):host.compile(source);
     const ready=performance.now(),readyRssMiB=rss();

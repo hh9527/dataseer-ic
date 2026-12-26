@@ -451,6 +451,7 @@ test-dari-types:
 
 [positional-arguments]
 test-dari-workers port model='dist/dari_ic.wasm':
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/dari-runtime-test.ts
     node tests/dari-workers.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 test-dari-hydration model='dist/dari_ic.wasm':

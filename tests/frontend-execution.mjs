@@ -7,6 +7,8 @@ import {resolve,resolveWidgetViewport} from '../vendors/dari/packages/dari-core/
 import {createIntegration,createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 const [model,database]=process.argv.slice(2);
 const compiler=await createIntegration({model,checkOnly:true,dialect:'Sqlite'});
+await assert.rejects(createIntegration({proofs:{},checkOnly:true}),/requires model/);
+await assert.rejects(createServiceHandler({})({method:'check',source:'answer tree! {Answer []};'}),/requires a Dari program compiler/);
 const programs=[];
 function compile(source,expected){
  const before=compiler.bridge.stats.requests;
@@ -16,7 +18,8 @@ function compile(source,expected){
 }
 try {
  // A compile must not consult any of the previous model proof entry points.
- for(const name of ['compileProgram','resolveNavigation','unionFields'])compiler.checker[name]=()=>{throw Error('legacy '+name)};
+ for(const name of ['compileProgram','resolveNavigation','unionFields'])assert.equal(compiler.checker[name],undefined,name);
+ for(const name of ['proofs','startProofs','resetProofs','compileQueryAst','checkWire'])assert.equal(compiler.bridge[name],undefined,name);
  testEditor(compiler);
  await testScalars(compiler);
  const handle=createServiceHandler(compiler);

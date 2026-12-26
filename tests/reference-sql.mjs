@@ -1,3 +1,4 @@
+import {createIntegration as createLegacy} from '../vendors/dari/tests/legacy-model.ts';
 import {legacyCompile} from './legacy-compiler.mjs';
 // Run with `just test-reference-sql PORT OUTPUT_DIRECTORY [QUESTION_PATTERN]`.
 // The UQL reference executor runs on the same fixture, not a OneQuery server.
@@ -35,7 +36,7 @@ async function openHost(dialect, driver) {
     },
     close: () => driver.close(),
   };
-  const host = await createIntegration({ model, dialect, checkOnly:true });
+  const host = await (frontend?createIntegration:createLegacy)({ model, dialect, checkOnly:true });
   return { host, driver, queries, dialect, recorder };
 }
 
