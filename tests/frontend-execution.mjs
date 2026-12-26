@@ -61,6 +61,10 @@ try {
   data fragment = tree! { [] };
   data seq = tree! { [p ["one"], [], p ["two"]] };
   answer tree! {Answer [if contains(day,ctx.now - hours(1)) [p ["inside"]] else []] };`,/inside/);
+ compile(`data stamp=instant_from_epoch_millis(0); data tz=TimeZone("UTC");
+  data fmt={time_zone:tz,date_style:DateStyle::Time}; data alias=fmt;
+  data maybe=1/2;
+  answer tree! {Answer [if let Some(tz)=maybe [UseValue(ref=stamp,format=alias)] else []]};`,/00:00:00/);
  compile(`data share=ratio(GB(1),MB(2000));
   answer tree! {Answer [if let Some(fraction)=share [
     if contains(rolling_range(instant_from_epoch_millis(500),seconds(1)),instant_from_epoch_millis(0)) [
