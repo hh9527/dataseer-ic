@@ -10,6 +10,7 @@ import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-ex
 
 const [model, database, out, pattern = '.'] = process.argv.slice(2);
 if (!out) throw Error('Expected model, database, output directory and optional question pattern');
+const frontend = process.argv[6] === 'frontend';
 const filter = new RegExp(pattern);
 const questions = globSync('exam/questions/D[1-6]/D?-???.md')
   .filter(file => filter.test(basename(file, '.md'))).sort();
@@ -62,13 +63,13 @@ async function run({ host, queries, driver, dialect, recorder }, src) {
   const before = host.bridge.stats.requests;
   let stage = 'check';
   try {
-    const artifact = structuredClone(host.compile(src));
+    const artifact = structuredClone(frontend ? host.compileFrontend(src) : host.compile(src));
     stage = 'load';
     const loaded = createExecution({dialect,[dialect.toLowerCase()]:recorder},artifact,src,host.checker.implementationId);
     const plan = loaded.program;
     if (queries.length || plan.model) throw Error('compiler or loader crossed execution boundary');
     const needsQuery = [...plan.bindings.values()].some(b => b.modelPlan);
-    if (host.bridge.stats.requests - before !== Number(needsQuery)) throw Error('unexpected compile_program count');
+    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected compile_program count');
     stage = 'resolve';
     const executor = {
       ...loaded.executor,
@@ -83,7 +84,7 @@ async function run({ host, queries, driver, dialect, recorder }, src) {
     const answer = await resolve(plan, {}, {
       model: executor, contextContractId: host.options.contextContractId, context, interactiveAnswer: true,
     });
-    if (host.bridge.stats.requests - before !== Number(needsQuery)) throw Error('unexpected proof replay during execution');
+    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected proof replay during execution');
     if (needsQuery && !queries.length) throw Error('no SQL executed');
     return { queries, results, document: answer.dataDocument, warnings: plan.warnings.map(w => w.code) };
   } catch (e) {
