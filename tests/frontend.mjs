@@ -108,6 +108,24 @@ for (const test of ['True', 'False']) {
 }
 const nested = parse(branch('if let Some(n) = 1 / 2 [if n > 0 [] else []] else [if 1 [] else []]'));
 assert.deepEqual(nested.inferences[0].guards.map(g => [g.resolved, g.errors.length]), [[true, 0], [true, 0], [false, 1]]);
+const typedInputs = parse(`
+  type Key = Schema({id: Int});
+  type Params = Key & Schema({rate: Option(Percent)});
+  data params: Params = input();
+  data rate = round(params.rate);
+  data key: Key = {id: params.id};
+  data wrong: String = params.id;
+  data missing = input();
+  data bad: Int = input();
+  type Conflict = Key & Schema({id: String});
+  type Nested = Schema({key: Key});
+  type Invalid = Table(Int);
+  data wrongRow: Key = {id: True};
+  data wrongCall: Params = input(1);
+`).inferences;
+assert.deepEqual(typedInputs.slice(0,5).flatMap(x=>x.errors), []);
+assert.deepEqual(typedInputs.slice(3,5).map(x=>[x.logical,x.nullable]), [['Percent',true],['Schema',false]]);
+assert.deepEqual(typedInputs.slice(5).map(x=>x.errors.length), Array(8).fill(1));
 const records = parse(`
   data n = 1;
   data row = { n, rate: ratio(n, 2), score: Percent(10) };
@@ -175,6 +193,15 @@ assert.equal(request('contract', {}).contract_id, contract.contract_id);
 // This service has no database, renderer or message transport. A proof
 // describes parameters and statements without acquiring any runtime data.
 for (const dialect of ['Sqlite','Uql']) {
+  const inputProgram = request('dari.queries', {dialect,source:`
+    type Params = Schema({prefix: String});
+    data params: Params = input();
+    data devices = query! { from(ic::NETWORK_DEVICE as d)
+      |> filter(starts_with(d.name, params.prefix))
+      |> project({id:d.id}) |> order_by(asc($.id)) |> top(1) };
+  `});
+  assert.ok(inputProgram.batch?.accepted,JSON.stringify(inputProgram.batch?.queries[0].diagnostics));
+  assert.deepEqual(inputProgram.batch.queries[0].result.parameters,[{field:null,logical:'String',name:'params.prefix'}]);
   const eq = id => `k.res_id == ic::NetworkDeviceById("${id}")`;
   const ne = eq('a').replace('==', '!=');
   for (const [predicate, expected] of [
@@ -276,6 +303,18 @@ for (const [source,pattern] of [
   [`${optional} ${branch('Table(data = row)')}`, /Table or Viewport/],
   ['data bad = table([{a:1},{a:"x"}]);', /inconsistent type/],
 ]) assert.match(treeErrors(source).join('\n'),pattern,source);
+const annotated = prove(`
+  type Row = Schema({n: Float, label: Option(String)});
+  data empty: Table(Row) = table([]);
+  data row = {label:"ok", n:1};
+  data one: Table(Row) = table([row]);
+  data invalid: Table(Row) = table([{n:1, label:False}]);
+`).parsed.inferences;
+assert.deepEqual(annotated.slice(0,4).flatMap(d=>d.errors),[]);
+assert.equal(annotated[1].shape.bounds.max_rows,0);
+assert.equal(annotated[3].shape.bounds.min_rows,1);
+assert.deepEqual(annotated[3].shape.columns.map(c=>[c.name,c.scalar.logical,c.scalar.nullable]),[['n','Float',false],['label','String',true]]);
+assert.match(annotated[4].errors[0],/inconsistent type/);
 const local = prove(`data rows = table([{a:1},{a:2}]); ${branch('Table(data = rows)')}`).parsed.inferences;
 assert.equal(local[0].shape.bounds.max_rows,2);
 assert.equal(local[1].components[1].inputs[0].source,'rows');
