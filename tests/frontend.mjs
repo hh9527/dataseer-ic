@@ -108,6 +108,36 @@ for (const test of ['True', 'False']) {
 }
 const nested = parse(branch('if let Some(n) = 1 / 2 [if n > 0 [] else []] else [if 1 [] else []]'));
 assert.deepEqual(nested.inferences[0].guards.map(g => [g.resolved, g.errors.length]), [[true, 0], [true, 0], [false, 1]]);
+const absentValues = parse(`
+  data picked: Option(ic::NetworkDeviceById) = None;
+  data checkId = picked == ic::NetworkDeviceById("dev");
+  data row: Option(Schema({name: Option(String)})) = None;
+  data name = map_opt(row, $.name);
+  data invalid: Int = None;
+  type Percent = struct(String);
+  type NetworkDeviceById = struct(String);
+  type NestedType = struct(Option(Int));
+`).inferences;
+assert.deepEqual(absentValues.slice(0,4).map(d=>[d.logical,d.nullable]),
+  [['NetworkDeviceById',true],['Bool',true],['Schema',true],['String',true]]);
+assert.deepEqual(absentValues.slice(4).map(d=>d.errors.length), [1,1,1,1]);
+const nominal = parse(`
+  type DeviceKey = struct(String);
+  type KeyAlias = DeviceKey;
+  type OtherKey = struct(String);
+  data id: DeviceKey = KeyAlias("dev");
+  data same = id == DeviceKey("dev");
+  data foreign: OtherKey = id;
+  data wrong = DeviceKey(42);
+  data modelKey: ic::NetworkDeviceById = ic::NetworkDeviceById("dev");
+  data domain: ic::ResourceDomain = ic::ResourceDomain::Server;
+  data wrongEnum = ic::ResourceDomain::NotPublished;
+  data forged = ic::ResourceDomain("Server");
+  data wrongId = ic::NetworkDeviceById(1);
+`).inferences;
+assert.deepEqual(nominal.flatMap((x,i)=>x.errors.length ? [i] : []),[5,6,9,10,11],JSON.stringify(nominal.map(x=>[x.name,x.logical,x.errors])));
+assert.deepEqual([3,4,7].map(i=>nominal[i].logical),['DeviceKey','Bool','NetworkDeviceById']);
+assert.ok(nominal[8].logical);
 const typedInputs = parse(`
   type Key = Schema({id: Int});
   type Params = Key & Schema({rate: Option(Percent)});
