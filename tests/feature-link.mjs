@@ -25,6 +25,12 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const ranked = `data best=query! {from(ic::NETWORK_DEVICE as d) |> project({id:d.id,name:d.name})
+      |> order_by(asc($.name)) |> top(1,asc($.id)) |> into_opt()};
+      answer tree! {Answer [if let Some(r) = best [if best.has_boundary_tie [p ["tie"]] else []] else []]};`;
+    compiler.compile(ranked);
+    assert.throws(() => compiler.compile(ranked.replace('best.has_boundary_tie','r.has_boundary_tie')), /解包后的行/);
+    assert.throws(() => compiler.compile(ranked.replace('|> into_opt()}','} |> into_opt()')), /右花括号/);
     const address = predicate => `data n=query! {from(ic::NETWORK_DEVICE as d)
       |> filter(${predicate}) |> count()}; ${answer}`;
     const exact = address('d.ip_address_ipv4 == ic::Ipv4("10.136.252.182")');
