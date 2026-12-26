@@ -442,6 +442,10 @@ build-composition: telora
     fi
     mv "$stage/dari_ic.wasm" dist/dari_ic.wasm
 
+[positional-arguments]
+test-model-proof filter='surface_rows': telora
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/model_ic test "$1"
+
 test-frontend:
     node tests/frontend.mjs dist/dari_ic.wasm
 

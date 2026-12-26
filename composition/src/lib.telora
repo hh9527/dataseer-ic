@@ -16,7 +16,12 @@ impl service::TransformService for Compiler {
         if request.method == "dari.parse" {
             codec::encode(parse(self.model, codec::decode@[String](request.input).unwrap!()))
         } else if request.method == "dari.queries" || request.method == "dari.compile" {
-            codec::encode(queries(self.model,codec::decode@[Input](request.input).unwrap!(),request.method == "dari.compile"))
+            let analysis = queries(self.model,codec::decode@[Input](request.input).unwrap!(),request.method == "dari.compile");
+            let batch = match analysis.batch {
+                Some(b) => publication::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
+            };
+            Value::Object({batch,operations:codec::encode(analysis.operations),issues:codec::encode(analysis.issues),
+                parsed:codec::encode(analysis.parsed),diagnostics:codec::encode(analysis.diagnostics)})
         } else {
             publication::dispatch(self.model, input)
         }

@@ -5,6 +5,8 @@
 ```sh
 just build-composition
 just test-frontend
+just test-model-proof surface_rows
+just test-model-proof connection_scope
 just test-composition dist/dari_ic.wasm
 just test-reference-sql 10924 .deploy/10924/next-n1-raw '.' dist/dari_ic.wasm
 ```
@@ -48,6 +50,8 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 `just test-frontend` 在没有执行器的条件下，分别用 SQLite 和 UQL 对比新入口和迁移前入口的查询计划、参数、常量、依赖与变体。模型集成的 `check`、`prepare`、CLI 和 SQL 导出都调用 `dari.compile`，完整程序必须声明 `answer`。编辑器使用 `dari.queries`，允许片段缺少 `answer`。两者调用同一个程序分析函数。
 
 ## 消费查询结果
+
+Ontology 在模块内接收 `Envelope`，返回 `Proof`。跨查询参数和 Dari 表达式直接读取同一份列摘要、基数和透视轴上界。服务输出时才编码计划和证据。列改名保留实体身份，结果键由当前粒度决定。至多一行时空元组就是结果键。
 
 `dari.queries` 的 `parsed.inferences` 包含查询证明后的类型。`shape.source` 关联原查询或转换变体，`shape.columns` 保留逻辑类型、存储类型、量纲和可空性。`shape.bounds` 提供行数、透视行键和列键上界。普通别名保留来源。标量查询可以直接进入算术表达式，可选行需要先解构或用 `map_opt` 选择字段。`table` 字面量从记录推导列类型和精确行数。
 

@@ -357,6 +357,24 @@ for (const conversion of ['rows |> into_opt()', 'into_opt(rows)']) {
   const {batch} = prove(`${rowsSource} data single = ${conversion};`);
   assert.equal(batch.variants[0].result.evidence.result_kind,'into_opt');
 }
+const byDevice = limit => `data rows = query! {
+  from(ic::NETWORK_DEVICE as d) |> project({device:d.id}) |> order_by(asc($.device)) |> top(${limit})
+};`;
+const multiple = prove(byDevice(2));
+assert.deepEqual(multiple.batch.queries[0].result.evidence.key_columns,['device']);
+const renamed = prove(`${byDevice(1)} data single = into_opt(rows);`);
+assert.deepEqual(renamed.issues,[]);
+for (const {result} of [...renamed.batch.queries,...renamed.batch.variants]) {
+  assert.deepEqual(Object.keys(result).sort(),['constants','dependencies','evidence','intent','parameters','plan','references','warnings']);
+  const {evidence} = result;
+  assert.deepEqual(evidence.ordering,[{key:'device',direction:'asc'}]);
+  assert.deepEqual(evidence.key_columns,[]); // At most one row makes the empty tuple a key.
+  assert.equal(evidence.max_rows,1);
+  assert.equal(evidence.result_evidence[0].name,'device');
+  assert.equal(evidence.result_evidence[0].member.member,'id');
+  assert.equal(evidence.result_evidence[0].entity.primary,true);
+  for (const [key,value] of Object.entries(evidence)) assert.deepEqual(result.plan[key],value,key);
+}
 const invalid = prove(`data rows = query! { ${top} |> into_one() };`).batch;
 assert.equal(invalid.accepted,false);
 assert.equal(prove(`data rows = query! { ${top} |> into_one() };`).issues[0].code,'exact-row-bound');
