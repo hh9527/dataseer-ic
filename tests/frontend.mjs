@@ -1,3 +1,4 @@
+import {testDisplay} from '../vendors/dari/tests/frontend-display.mjs';
 import {SourceOffsets} from '../vendors/lab-ontology/query/src/source.ts';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { parse as legacyParse } from '../vendors/dari/packages/dari-core/src/syntax.ts';
@@ -315,6 +316,7 @@ for (const dialect of ['Sqlite','Uql']) {
   assert.deepEqual(rejected.slice(0, 10), []);
 }
 const prove = source => request('dari.queries', {source,dialect:'Sqlite'});
+testDisplay(prove);
 const sequenceProgram = prove(`
   data rate = 1 / 2;
   answer tree! { Answer [if let Some(p) = rate [[p ["值"], []], UseValue(ref = p)] else []] };

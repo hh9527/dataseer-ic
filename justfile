@@ -450,3 +450,6 @@ test-dari-core:
 
 test-dari-overview model='dist/dari_ic.wasm':
     node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}
+
+benchmark-frontend model='dist/dari_ic.wasm' mode='':
+    node tests/frontend-benchmark.mjs {{quote(model)}} {{quote(mode)}}
