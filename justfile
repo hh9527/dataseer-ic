@@ -481,8 +481,8 @@ test-dari-workers port model='dist/dari_ic.wasm':
 test-dari-hydration model='dist/dari_ic.wasm':
     node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
 
-test-dari-core:
-    npm --prefix vendors/dari test
+test-dari-core model='dist/dari_ic.wasm':
+    npm --prefix vendors/dari test -- {{quote(absolute_path(model))}}
 
 test-dari-overview model='dist/dari_ic.wasm':
     node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}
@@ -504,3 +504,16 @@ test-membership port model='dist/dari_ic.wasm':
 [positional-arguments]
 test-feature-relations port model='dist/dari_ic.wasm':
     node tests/feature-relations.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-feature-operators port model='dist/dari_ic.wasm':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for suite in latest union group count pivot evidence; do
+        node "tests/feature-$suite.mjs" "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+    done
+
+# 独立验证内存 JS 后端，不替换 Dari 生产编译器。
+test-telora-memory-js:
+    cd vendors/telora && cargo build -p telora-host-wasm --target wasm32-unknown-unknown --profile wasm-release --no-default-features --features compiler
+    node tests/telora-memory-js.mjs

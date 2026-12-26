@@ -47,6 +47,32 @@ for (const dialect of ['Sqlite','Uql']) {
       assert.equal(await run(average(steps,`avg(convert!(${column},TB))`)),baseline,steps);
     }
     compiler.compile(samples);
+    const count = (prefix, steps) => `${prefix} data n=query! {${steps} |> count()};
+      answer tree! {Answer [UseValue(ref=n)]};`;
+    const storage = 'from(ic::STORAGE_DEVICE as d)';
+    const converted = `data p=query! {from(ic::STORAGE_DEVICE as r) |> project({v:convert!(r.capacity,TB)})};`;
+    const byValue = await run(count(converted,`${storage} |> project({v:convert!(d.capacity,TB)}) |> filter(exists($.v,p.v))`));
+    assert.equal(await run(count(converted,`${storage} |> filter(exists(convert!(d.capacity,TB),p.v))`)),byValue);
+    assert.equal(await run(count(converted,`${storage} |> project({raw:d.capacity}) |> filter(exists(convert!($.raw,TB),p.v))`)),byValue);
+    const peer = `data p=query! {from(ic::NETWORK_DEVICE as r) |> project({id:r.id,label:r.name})};`;
+    const joined = `from(ic::NETWORK_DEVICE as d) |> project({key:d.id}) |> connect(allow_none(p) as r)`;
+    const direct = await run(count(peer,`${joined} |> filter(is_some(r.label)) |> project({key:$.key})`));
+    assert.equal(await run(count(peer,`${joined} |> project({key:$.key,label:r.label}) |> filter(is_some($.label))`)),direct);
+    const nav = 'from(ic::NETWORK_DEVICE as d) |> project({key:d.id}) |> connect(allow_none($->site) as s)';
+    assert.equal(await run(count('',`${nav} |> filter(is_some(s.site_name)) |> project({key:$.key})`)),
+      await run(count('',`${nav} |> project({key:$.key,label:s.site_name}) |> filter(is_some($.label))`)));
+    const stamp = `data ctx=context! {now:Context::Now}; data span=rolling_range(ctx.now,days(2));`;
+    const clock = 'from(ic::NETWORK_DEVICE_KPI as k)';
+    const renamed = `${clock} |> project({t:k.ts}) |> project({clock:$.t})`;
+    for (const q of [`${clock} |> filter(in_range(k.ts,span))`,`${renamed} |> filter(in_range($.clock,span))`]) {
+      compiler.compile(count(stamp,q));
+    }
+    assert.throws(() => compiler.compile(count(stamp,`${renamed.replace('k.ts','k.cpu_usage')} |> filter(in_range($.clock,span))`)),/Instant/);
+    const scan = 'from(ic::NETWORK_DEVICE as d)';
+    const hit = 'exists(d.id,p.id)';
+    const and = `${scan} |> filter(${hit} && d.name == "Core-SW-01")`;
+    assert.equal(await run(count(peer,`${and} |> project({id:d.id})`)),
+      await run(count(peer,`${scan} |> project({matched:case_when(${hit},d.name == "Core-SW-01",False)}) |> filter($.matched)`)));
     assert.throws(() => compiler.compile(samples.replace('v:avg(', 'v:sum(')), /sum requires Sum/);
     assert.throws(() => compiler.compile(samples.replace('v:avg(', 'bad:k.cpu_usage,v:avg(')),
       /does not determine|grouped|group|分组/i);

@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
+import {createIntegration, createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
+
+const [model, database] = process.argv.slice(2);
+const query = (value, before = '', intermediate = '') => `
+  data result=query! {
+    from(ic::STORAGE_DEVICE as s) ${before} |> group_by({}) ${intermediate}
+    |> project({v:${value}}) |> into_one()
+  }; answer tree! {Answer [UseValue(ref=result.v)]};`;
+
+for (const dialect of ['Sqlite','Uql']) {
+  const compiler = await createIntegration({model,dialect,checkOnly:true});
+  async function run(source) {
+    const artifact = compiler.compile(source);
+    const host = createExecution({model,database,dialect,
+      uql:dialect === 'Uql' ? openUqlReferenceExecutor(database) : undefined},artifact,source);
+    try {
+      const result = await resolve(host.program, {}, {model:host.executor,contextContractId:artifact.contextContractId});
+      return result.answer;
+    } finally { await host.close(); }
+  }
+  try {
+    const staged = query('case_when($.n > 0, $.n, 0)', '', '|> project({n:count()})');
+    const baseline = await run(staged);
+    assert.equal(await run(query('case_when(count() > 0, count(), 0)')), baseline);
+    assert.equal(await run(query('case_when(!(count() > 0), 0, count())',
+      '|> project({id:s.id})')), baseline);
+    const converted = 'convert!(s.capacity, TB)';
+    assert.equal(await run(query(`count_distinct(${converted})`)),
+      await run(query('count_distinct($.c)', `|> project({c:${converted}})`)));
+    assert.throws(() => compiler.compile(query('case_when(count(), count(), 0)')), /Bool/);
+    assert.throws(() => compiler.compile(query('case_when(count() > 0, count(), "bad")')),
+      /case_when branches|business type/);
+    assert.throws(() => compiler.compile(query('case_when(is_some(s.capacity), count(), 0)')),
+      /does not determine|grouped|group|分组/i);
+    console.log(dialect, 'group feature composition passed');
+  } finally { await compiler.close(); }
+}
