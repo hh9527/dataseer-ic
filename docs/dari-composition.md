@@ -60,3 +60,11 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 `just test-dari-types` 验证引擎和插件的类型。`just build-dsh-dari` 后运行 `just test-dari-workers 10924 dist/dari_ic.wasm`，检查线程生成结构化克隆产物后退出。独立执行线程验证源码与契约，再生成回答和下一次视口切片。`just test-dari-hydration` 检查签名附件的冷启动与视口恢复。
 
 `just test-reference-sql 10924 .deploy/10924/next-artifact-final '.' dist/dari_ic.wasm` 让仅检查的集成编译源码，再由独立的执行端加载产物，验证执行期间模型请求数不增加。该产物目前仍由生产 TypeScript 前端构造，Telora 的 `dari.queries` 另由 `just test-frontend` 验证。
+
+## 类型和诊断
+
+`dari.queries` 在同一次请求中解析源码、推导外部参数、证明查询并检查结果的使用方式。`issues` 汇总语法、名称绑定、查询、声明、条件和组件诊断。`start_byte` 与 `end_byte` 给出原文中的 UTF-8 半开区间，`asset` 标识相关声明。模型诊断优先使用模型报告的 `<input>` 区间，缺少区间时定位到查询表达式。宿主用 `SourceOffsets.toChars` 从同一份源码转换到 UTF-16。
+
+`batch.accepted` 仅描述查询证明。即使它为真，表达式或组件检查仍可能报告错误。查询之间的中间关系可以直接内联，只有独立消费的声明才要求单独的结果类型。上游失败时，依赖该值的声明不重复报告缺失类型，同一棵树中的独立条件和组件仍可报告错误。
+
+模型类型名来自 `PublishedModel.type_symbols`。构造器按发布的存储类型检查参数，静态枚举成员按模型目录验证。记录、别名和可选值保留业务类型。`input()` 的 Schema 在编译时确定，查询计划引用参数字段，运行时由宿主提供值。

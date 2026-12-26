@@ -1,3 +1,4 @@
+import {SourceOffsets} from '../vendors/lab-ontology/query/src/source.ts';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { parse as legacyParse } from '../vendors/dari/packages/dari-core/src/syntax.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
@@ -253,7 +254,8 @@ for (const dialect of ['Sqlite','Uql']) {
   const rejected = [];
   for (const file of files) {
     const source = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
-    const {batch, diagnostics, parsed} = request('dari.queries', {source, dialect});
+    const {batch, diagnostics, parsed, issues} = request('dari.queries', {source, dialect});
+    assert.deepEqual(issues, [], file);
     assert.deepEqual(parsed.inferences.flatMap(d => [...d.errors,...d.components.flatMap(c => c.errors),...d.guards.filter(g => !g.resolved)]), [], file);
     if (!batch?.accepted) {
       const issues = [...diagnostics, ...(batch?.queries ?? []).flatMap(q => q.diagnostics)];
@@ -284,6 +286,25 @@ for (const dialect of ['Sqlite','Uql']) {
   assert.deepEqual(rejected.slice(0, 10), []);
 }
 const prove = source => request('dari.queries', {source,dialect:'Sqlite'});
+const diagnosticSource = `# 🧭 中文\r\n
+data root = round(True);
+data dependent = root + 1;
+data downstream = dependent + 1;
+data unknown = not_a_function(1);
+answer tree! { Answer [UseValue(ref = downstream), if 1 [] else [Unknown []]] };`;
+const located = prove(diagnosticSource).issues;
+assert.deepEqual(located.map(i => [i.code,Buffer.from(diagnosticSource).subarray(i.start_byte,i.end_byte).toString()]), [
+  ['declaration-type','round(True)'], ['unresolved-type','not_a_function(1)'], ['condition-type','1'], ['component-type','Unknown'],
+]);
+const positions = new SourceOffsets(diagnosticSource);
+for (const issue of located) {
+  const {start,end} = positions.toChars({start:issue.start_byte,end:issue.end_byte});
+  assert.equal(diagnosticSource.slice(start,end), Buffer.from(diagnosticSource).subarray(issue.start_byte,issue.end_byte).toString());
+}
+assert.equal(prove('data x = ;').issues[0].code,'syntax');
+assert.equal(prove('data x = missing;').issues[0].code,'unknown-binding');
+assert.match(prove('data x = do { let ignored = missing_call(1); 42 };').issues[0].message,/local binding ignored/);
+assert.deepEqual(prove('data rows = table([{k:1}]); data empty = is_empty(rows);').issues,[]);
 const top = 'from(ic::NETWORK_DEVICE as d) |> project({id:d.id}) |> order_by(asc($.id)) |> top(1)';
 const rowsSource = `data rows = query! { ${top} };`;
 for (const conversion of ['rows |> into_opt()', 'into_opt(rows)']) {
@@ -292,6 +313,7 @@ for (const conversion of ['rows |> into_opt()', 'into_opt(rows)']) {
 }
 const invalid = prove(`data rows = query! { ${top} |> into_one() };`).batch;
 assert.equal(invalid.accepted,false);
+assert.equal(prove(`data rows = query! { ${top} |> into_one() };`).issues[0].code,'model-capability');
 assert.equal(invalid.queries[0].result,null);
 assert.match(JSON.stringify(invalid.queries[0].diagnostics),/exact-row-bound/);
 assert.equal(prove('data x = ;').batch,null);
