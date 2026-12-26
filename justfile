@@ -480,3 +480,7 @@ test-deployed-compiler port:
     set -euo pipefail
     dir={{quote(exam_deploy_root)}}/"$1"/dsh
     node tests/dari-workers.mjs "$dir/ontology_ic.wasm" "$dir/db.sqlite" "$dir/packages/dsh-plugin-dari/lib/index.mjs"
+
+[positional-arguments]
+test-membership port model='dist/dari_ic.wasm':
+    node tests/membership.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
