@@ -22,13 +22,17 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
-    const ranked = (first) => `data rows=query! {
+    const ranked = (first, second = 'top_per', tail = 'filter(d.name == "A")') => `data rows=query! {
       from(ic::NETWORK_DEVICE as d) |> ${first}({key:d.name},asc(d.id),1)
-      |> top_per({key:d.name},asc(d.id),1) |> filter(d.name == "A")
+      |> ${second}({key:d.name},asc(d.id),1) |> ${tail}
       |> project({id:d.id}) |> order_by(asc($.id)) |> top(5)
     }; answer tree! {Answer [Table(data=rows)]};`;
     compiler.compile(ranked('top_per'));
     assert.throws(() => compiler.compile(ranked('truncate_per')), /filter may change truncate_per counts/);
+    for (const [first,second] of [['truncate_per','top_per'],['top_per','truncate_per']]) {
+      const source = ranked(first,second,'connect(d->parent_device as parent)');
+      assert.throws(() => compiler.compile(source),/connect may change truncate_per counts/);
+    }
     const staged = query('case_when($.n > 0, $.n, 0)', '', '|> project({n:count()})');
     const baseline = await run(staged);
     assert.equal(await run(query('case_when(count() > 0, count(), 0)')), baseline);

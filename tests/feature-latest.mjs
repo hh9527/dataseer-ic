@@ -30,13 +30,25 @@ for (const dialect of ['Sqlite','Uql']) {
     for (const where of ['', '|> filter(is_some(k.cpu_usage))']) {
       assert.equal(await run(projected(where)), await run(direct(where)));
     }
+    const mixed = projected('').replace('x:$.reading','extra:convert!($.reading,Ratio),x:$.reading');
+    assert.equal(await run(mixed),await run(direct('')));
+    assert.equal(await run(projected('').replace('reading:k.cpu_usage',
+      'extra:convert!(k.cpu_usage,Ratio),reading:k.cpu_usage')),await run(direct('')));
+    assert.throws(() => compiler.compile(mixed.replace('convert!($.reading,Ratio)','convert!($.device,Ratio)')),
+      /convert|quantity|单位|换算|量纲/);
+    assert.throws(() => compiler.compile(mixed.replace('|> group_by','|> filter(is_some($.extra)) |> group_by')),
+      /ordered observation|原始观测/);
+    for (const [column,expr] of [['x:$.reading','$.reading'],['reading:k.cpu_usage','k.cpu_usage']]) {
+      const required = projected('').replace(column,`${column.split(':')[0]}:deny_none(${expr})`);
+      assert.equal(await run(required),await run(direct('|> filter(is_some(k.cpu_usage))')));
+    }
     const global = before => `data result=query! {${scan} ${before}
       |> group_by({}) |> project({cpu:latest(${before ? '$.x' : 'k.cpu_usage'})}) |> into_one()
     }; answer tree! {Answer [UseValue(ref=result.cpu)]};`;
     assert.equal(await run(global(aliases)), await run(global('')));
-    for (const after of ['|> distinct()', '|> filter(is_some($.x))']) {
-      assert.throws(() => compiler.compile(projected('',after)), /ordered observation|原始观测/);
-    }
+    assert.equal(await run(projected('', '|> filter(is_some($.x))')),
+      await run(direct('|> filter(is_some(k.cpu_usage))')));
+    assert.throws(() => compiler.compile(projected('', '|> distinct()')), /ordered observation|原始观测/);
     assert.throws(() => compiler.compile(projected('').replace('latest($.x)', 'latest($.key)')),
       /model observation|采样顺序/);
     assert.throws(() => compiler.compile(projected('').replace('x:$.reading','x:convert!($.reading,Ratio)')),

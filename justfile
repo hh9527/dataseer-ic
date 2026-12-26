@@ -509,7 +509,7 @@ test-feature-relations port model='dist/dari_ic.wasm':
 test-feature-operators port model='dist/dari_ic.wasm':
     #!/usr/bin/env bash
     set -euo pipefail
-    for suite in latest union group count pivot evidence; do
+    for suite in latest union group count pivot evidence link proof selection; do
         node "tests/feature-$suite.mjs" "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
     done
 
