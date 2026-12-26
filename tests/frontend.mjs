@@ -155,7 +155,8 @@ for (const dialect of ['Sqlite','Uql']) {
   const rejected = [];
   for (const file of files) {
     const source = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
-    const {batch, diagnostics} = request('dari.queries', {source, dialect});
+    const {batch, diagnostics, parsed} = request('dari.queries', {source, dialect});
+    assert.deepEqual(parsed.inferences.flatMap(d => [...d.errors,...d.components.flatMap(c => c.errors),...d.guards.filter(g => !g.resolved)]), [], file);
     if (!batch?.accepted) {
       const issues = [...diagnostics, ...(batch?.queries ?? []).flatMap(q => q.diagnostics)];
       rejected.push([file, issues.map(d => d.message).slice(0,2)]);
@@ -193,3 +194,54 @@ assert.equal(invalid.queries[0].result,null);
 assert.match(JSON.stringify(invalid.queries[0].diagnostics),/exact-row-bound/);
 assert.equal(prove('data x = ;').batch,null);
 assert.equal(prove('data x = missing;').batch,null);
+const optional = `data row = query! {
+  from(ic::ALL_DEVICES as d) |> project({name:d.name, maker:d.manufacturer})
+  |> order_by(asc($.name)) |> top(1) |> into_opt()
+};`;
+const inferredRows = prove(`${optional}
+  data alias = row;
+  data missing = alias.maker;
+  data maker = map_opt(alias, $.maker);
+  answer tree! { Answer [if let Some(r) = alias [
+    if is_some(r.maker) [] else [], if r.maker == "A" [] else []
+  ] else []] };
+`).parsed.inferences;
+assert.equal(inferredRows[0].shape.source, 'row');
+assert.equal(inferredRows[1].nullable, true);
+assert.match(inferredRows[2].errors[0], /optional row/);
+assert.equal(inferredRows[3].nullable, true);
+assert.deepEqual(inferredRows[4].guards.map(g => [g.resolved,g.errors.length]), [[true,0],[true,0],[false,1]]);
+const treeErrors = source => prove(source).parsed.inferences.flatMap(d => [
+  ...d.errors, ...d.components.flatMap(c => c.errors), ...d.guards.flatMap(g => g.errors),
+]);
+for (const [source,pattern] of [
+  ['answer tree! { p ["x"] };', /one Answer root/],
+  ['answer tree! { Answer [], Answer [] };', /one Answer root/],
+  ['report doc = tree! { Answer [] };', /one Report root/],
+  [branch('if True [] else [Answer []]'), /unique root/],
+  [branch('if False [Unknown []] else []'), /Unknown component/],
+  [branch('Grid(cols = 5) []'), /Grid cols/],
+  [branch('Kpi []'), /Missing attribute label/],
+  [branch('Kpi(label = "x", label = "y") []'), /Duplicate attribute/],
+  [branch('br ["x"]'), /cannot have children/],
+  [branch('UseValue(ref = 1 + 2)'), /direct scalar/],
+  [`${rowsSource} ${branch('UseValue(ref = rows)')}`, /scalar reference/],
+  [`${rowsSource} ${branch('UseReport(ref = rows)')}`, /report declaration/],
+  [`${rowsSource.replace('top(1)','top(101)')} ${branch('Table(data = rows)')}`, /presentation-bound/],
+  [`${optional} ${branch('Table(data = row)')}`, /Table or Viewport/],
+  ['data bad = table([{a:1},{a:"x"}]);', /inconsistent type/],
+]) assert.match(treeErrors(source).join('\n'),pattern,source);
+const local = prove(`data rows = table([{a:1},{a:2}]); ${branch('Table(data = rows)')}`).parsed.inferences;
+assert.equal(local[0].shape.bounds.max_rows,2);
+assert.equal(local[1].components[1].inputs[0].source,'rows');
+for (const [spec,pattern] of [
+  ['{columns: [$.absent]}', /unknown display column/],
+  ['{columns: ["absent"]}', /unknown display column/],
+  ['{labels: {missing:"label"}}', /unknown display column/],
+  ['{value_labels: {id: $.id.lookup!(names, ["missing"])}}', /unknown display column/],
+  ['{value_labels: {id: $.id.lookup!(names, ["id"])}}', /String columns/],
+  ['{value_labels: {id: $.label.lookup!(names)}}', /lookup field/],
+]) {
+  const source = `data names = table([{id:1,label:"a"}]); ${branch(`Table(data = names, spec = ${spec})`)}`;
+  assert.match(treeErrors(source).join('\n'),pattern,spec);
+}
