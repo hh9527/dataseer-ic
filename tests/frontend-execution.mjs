@@ -43,6 +43,16 @@ try {
  assert.throws(()=>compile(project('','map_opt(rows,$.name)')),/optional row/);
  assert.throws(()=>compile(project('','rows |> into_opt() |> map_opt($.missing)')),/unknown result column/);
  assert.throws(()=>compile(project('','map_opt(rows |> into_opt(),$.name)').replace('top(1)','top(2)')),/cardinality|at most one/);
+ const local=(rows,expr)=>`type Row=Schema({name:String});
+  data rows:Table(Row)=table([${rows}]); data alias=rows;
+  ${expr} answer tree! {Answer [UseValue(ref=result)]};`;
+ const optional='data result=alias |> into_opt() |> map_opt($.name) |> unwrap_or("absent");';
+ const exact='data one=alias |> into_one(); data result=one.name;';
+ compile(local('',optional),/absent/);
+ compile(local('{name:"local"}',optional),/local/);
+ compile(local('{name:"single"}',exact),/single/);
+ assert.throws(()=>compile(local('',exact)),/exactly one/);
+ assert.throws(()=>compile(local('{name:"a"},{name:"b"}',optional)),/at most one/);
  compile(`data ctx = context! { now: Context::Now };
   data day = rolling_range(ctx.now, days(1));
   data fragment = tree! { [] };
