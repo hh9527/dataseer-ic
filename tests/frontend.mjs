@@ -151,6 +151,23 @@ assert.equal(request('contract', {}).contract_id, contract.contract_id);
 // This service has no database, renderer or message transport. A proof
 // describes parameters and statements without acquiring any runtime data.
 for (const dialect of ['Sqlite','Uql']) {
+  const eq = id => `k.res_id == ic::NetworkDeviceById("${id}")`;
+  const ne = eq('a').replace('==', '!=');
+  for (const [predicate, expected] of [
+    [ne, null], [`!(${eq('a')})`, null], [`!(${ne})`, 1],
+    [`${eq('a')} || ${eq('b')}`, 2], [`${eq('a')} || ${ne}`, null],
+    [`(${eq('a')} || ${eq('b')}) && ${ne}`, 2],
+  ]) {
+    const source = `data series = query! {
+      from(ic::NETWORK_DEVICE_KPI as k) |> filter(${predicate})
+      |> group_by({ts:k.ts, dev:k.res_id})
+      |> project({ts:$.ts, dev:$.dev, cpu:avg(k.cpu_usage)})
+      |> pivot({index:$.ts, columns:$.dev, values:$.cpu, max_columns:2}) |> fit_to_view()
+    };`;
+    const {batch} = request('dari.queries', {source, dialect});
+    assert.ok(batch?.accepted, JSON.stringify(batch?.queries[0].diagnostics));
+    assert.equal(batch.queries[0].result.evidence.pivot_column_bound, expected, `${dialect} ${predicate}`);
+  }
   const host = await createIntegration({model:process.argv[2],dialect,checkOnly:true});
   const rejected = [];
   for (const file of files) {

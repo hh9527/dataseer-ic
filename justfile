@@ -425,3 +425,20 @@ build-composition: telora
 
 test-frontend:
     node tests/frontend.mjs dist/dari_ic.wasm
+
+test-dari-types:
+    npm --prefix vendors/dari run typecheck
+    pnpm --dir vendors/dari/packages/dsh/dsh-plugin-dari run typecheck
+
+[positional-arguments]
+test-dari-workers port model='dist/dari_ic.wasm':
+    node tests/dari-workers.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+test-dari-hydration:
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts
+
+test-dari-core:
+    npm --prefix vendors/dari test
+
+test-dari-overview model='dist/dari_ic.wasm':
+    node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}

@@ -54,3 +54,9 @@ Dari 从名称绑定取得引用目标，使用模型发布的类型与单位。
 `components` 按树的遍历顺序记录组件位置、输入类型与错误。`UseValue` 消费标量引用，`UseReport` 消费报告声明。表格和图表从结果类型读取展示上界。完整透视表需要完整结果的证明，不能从某个视口的大小推断全表上界。两条条件分支都参与检查。只有成功分支可以读取 `if let Some` 绑定的行，列的可空性保持不变。
 
 当前验证覆盖组件基础签名、根约束、展示容量、列选择和部分标签关联。还有宿主特有的图表配置、格式规则等需要迁移。检查单个组件时要同时查看所属声明的错误、条件检查和上游查询诊断。
+
+## 验证宿主执行边界
+
+`just test-dari-types` 验证引擎和插件的类型。`just build-dsh-dari` 后运行 `just test-dari-workers 10924 dist/dari_ic.wasm`，检查线程生成结构化克隆产物后退出。独立执行线程验证源码与契约，再生成回答和下一次视口切片。`just test-dari-hydration` 检查签名附件的冷启动与视口恢复。
+
+`just test-reference-sql 10924 .deploy/10924/next-artifact-final '.' dist/dari_ic.wasm` 让仅检查的集成编译源码，再由独立的执行端加载产物，验证执行期间模型请求数不增加。该产物目前仍由生产 TypeScript 前端构造，Telora 的 `dari.queries` 另由 `just test-frontend` 验证。

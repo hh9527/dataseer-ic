@@ -3,8 +3,8 @@
 import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { check, resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
-import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
+import { createIntegration, createExecution } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { openSqlite } from '../vendors/dari/packages/dari-model/src/sqlite-executor.ts';
 import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-executor.ts';
 
@@ -33,8 +33,8 @@ async function openHost(dialect, driver) {
     },
     close: () => driver.close(),
   };
-  const host = await createIntegration({ model, dialect, [dialect.toLowerCase()]: recorder });
-  return { host, driver, queries };
+  const host = await createIntegration({ model, dialect, checkOnly:true });
+  return { host, driver, queries, dialect, recorder };
 }
 
 function normalize(result) {
@@ -55,23 +55,27 @@ function normalize(result) {
   return { rows, total: result.total, overview, pivot };
 }
 
-async function run({ host, queries, driver }, src) {
+async function run({ host, queries, driver, dialect, recorder }, src) {
   queries.length = 0;
   if (driver.statements) driver.statements.length = 0;
   const results = [];
   const before = host.bridge.stats.requests;
   let stage = 'check';
   try {
-    const plan = check(src, host.checker, host.options);
+    const artifact = structuredClone(host.compile(src));
+    stage = 'load';
+    const loaded = createExecution({dialect,[dialect.toLowerCase()]:recorder},artifact,src,host.checker.implementationId);
+    const plan = loaded.program;
+    if (queries.length || plan.model) throw Error('compiler or loader crossed execution boundary');
     const needsQuery = [...plan.bindings.values()].some(b => b.modelPlan);
     if (host.bridge.stats.requests - before !== Number(needsQuery)) throw Error('unexpected compile_program count');
     stage = 'resolve';
     const executor = {
-      ...host.executor,
+      ...loaded.executor,
       async execute(...args) {
         const slot = results.length;
         results.push(null);
-        const result = await host.executor.execute(...args);
+        const result = await loaded.executor.execute(...args);
         results[slot] = normalize(result);
         return result;
       },
@@ -79,6 +83,7 @@ async function run({ host, queries, driver }, src) {
     const answer = await resolve(plan, {}, {
       model: executor, contextContractId: host.options.contextContractId, context, interactiveAnswer: true,
     });
+    if (host.bridge.stats.requests - before !== Number(needsQuery)) throw Error('unexpected proof replay during execution');
     if (needsQuery && !queries.length) throw Error('no SQL executed');
     return { queries, results, document: answer.dataDocument, warnings: plan.warnings.map(w => w.code) };
   } catch (e) {
@@ -108,7 +113,7 @@ try {
     if (!problems.length) passed++;
   }
 } finally {
-  await Promise.all([sqlite.host.close(), uql.host.close(), sqlite.driver.close()]);
+  await Promise.all([sqlite.host.close(), uql.host.close(), sqlite.driver.close(), uql.driver.close()]);
 }
 console.log(`${passed}/${questions.length}`);
 if (passed !== questions.length) process.exitCode = 1;

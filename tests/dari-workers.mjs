@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {Worker} from 'node:worker_threads';
+import {once} from 'node:events';
+
+const [model,database]=process.argv.slice(2).map(path=>resolve(path));
+const plugin=new URL('../vendors/dari/dist/dsh-plugin-dari/lib/index.mjs',import.meta.url);
+const compiler=new Worker(plugin,{workerData:{dariModelWorker:true,model,dialect:'Sqlite'}});
+const executor=new Worker(plugin,{workerData:{dariExecutionWorker:true,dialect:'Sqlite'}});
+async function request(worker,request){
+  const reply=once(worker,'message',{signal:AbortSignal.timeout(65000)});
+  worker.postMessage({request});
+  const [{result,error}]=await reply;
+  if(error)throw Error(error);
+  return result;
+}
+const context={epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'};
+try {
+  await assert.rejects(request(compiler,{method:'prepare',source:'answer tree! { Nope [] };'}),/Unknown component/);
+  const source=readFileSync('exam/questions/D1/D1-004.dari','utf8');
+  const artifact=await request(compiler,{method:'prepare',source,context});
+  assert.ok(artifact.bindings instanceof Map);
+  for(const key of ['host','model','resolutions','context','executor'])assert.ok(!(key in artifact),key);
+  await compiler.terminate();
+  const run={method:'resolve',model,database,source,artifact,context,contextContractId:'dari-context/v2',interactiveAnswer:true};
+  for(const patch of [{source:source+' '},{dialect:'Uql'},{hostContractId:'other'},{modelContractId:'other'},{modelImplementationId:'other'},{contextContractId:'other'}]){
+    await assert.rejects(request(executor,{...run,artifact:{...artifact,...patch}}),/execution contracts/);
+  }
+  const result=await request(executor,run);
+  assert.ok(result.answerHtml.length);
+  const widget=result.answerWidgets.find(w=>w.interactive==='viewport');
+  assert.ok(widget);
+  const page=await request(executor,{...run,method:'viewport',widgetId:widget.widgetId,offset:0,windowSize:5});
+  assert.equal(page.widgetId,widget.widgetId);
+  assert.ok(page.fetched<=5);
+  console.log('Worker artifact loaded after compiler shutdown. Answer, viewport and contract checks passed.');
+} finally {
+  await Promise.all([compiler.terminate(),executor.terminate()]);
+}
