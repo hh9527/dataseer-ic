@@ -100,3 +100,13 @@ Telora 对每个表达式推导逻辑类型、存储类型、可空性和度量�
 `UseValue` 和图表共用时间格式检查。`time_zone` 要求非空 `TimeZone`，`LocalDate` 只能使用日期样式且不能指定时区。共享格式保留声明处的词法绑定，使用处的同名分支变量不会覆盖它。`UseValue` 的精度可以引用静态整数表达式，范围为 0 到 12。
 
 `UseValue` 取得当前作用域内的标量契约。即使值来自 `if let Some` 分支，宿主也可以按其量纲呈现。`just test-frontend-execution 10924` 覆盖换算、量纲冲突、时间运算和编译器退出后的分支渲染。`just test-deployed-compiler 10924` 使用已安装的插件和模型验证编译与执行线程的交接。
+
+## 外部 UQL 执行验收
+
+准备与本地 SQLite 同一快照的目标库和受信任的只读执行器模块。模块导出 `openUqlExecutor({ model })`，返回 Dari 的 `UqlExecutor`。连接配置由模块管理。先用单题核对环境，再换新目录并省略题号运行全卷。
+
+```sh
+just test-external-uql 10924 .deploy/10924/uql-single /path/to/executor.mjs '^D2-001$'
+```
+
+命令将 UQL 和绑定交给指定模块，逐题对比 SQLite 与外部执行结果和展示文档。输出目录必须不存在且父目录已存在。记录中的 `externalExecutor` 仅标识模块文件名。真实 OneQuery 验收还需确认模块连接的目标环境和数据快照。加载失败会终止运行，不会切换到本地模拟器。结果含业务数据，仅限本地保存。

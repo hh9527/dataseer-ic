@@ -419,6 +419,10 @@ test-frontend-execution port model='dist/dari_ic.wasm':
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3" frontend
 
+[positional-arguments]
+test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm':
+    node tests/reference-sql.mjs "$5" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$4" external "$3"
+
 # 隔离编译组合服务，不覆盖当前部署或独立模型。
 build-composition: telora
     #!/usr/bin/env bash
