@@ -3,6 +3,9 @@ import {queryParameters} from '../vendors/dari/packages/dari-core/src/index.ts';
 export async function testScalars(compiler){
  const answer='answer tree! {Answer []};';
  const cases=[
+  ['in_subnet("192.0.2.12","192.0.2.0/24")',true],
+  ['not_in_subnet("192.0.2.12","198.51.100.0/24")',true],
+  ['not_in_subnet("invalid","192.0.2.0/24")',null],
   ['TB(1) > MB(500000)',true],['MB(1000000) == TB(1)',true],
   ['GiB(1).convert!(Bytes)',1073741824],['convert!(MegabytesPerSecond(1),MegabitsPerSecond)',8],
   ['Ratio(0.8) == Percent(80)',true],['Percent(98) > Ratio(0.95)',true],
@@ -31,10 +34,13 @@ export async function testScalars(compiler){
  assert.equal(record.v,1073741824);
  assert.equal(rows[0].v,true);
  for(const expr of [
+  'in_subnet(42,"192.0.2.0/24")',
+  'in_subnet("192.0.2.5")',
   'date_of(LocalDate("2026-12-26"),TimeZone("UTC"))',
   'contains(calendar_period(LocalDate("2026-12-26"),CalendarUnit::Day),instant_from_epoch_millis(0))',
   'in_range(instant_from_epoch_millis(0),calendar_period(LocalDate("2026-12-26"),CalendarUnit::Day))',
  ])assert.throws(()=>compiler.checkProgram(`data bad=${expr};${answer}`),/requires/);
+ assert.throws(()=>compiler.checkProgram(`data bad=in_subnet("192.0.2.1","192.0.2.7/24");${answer}`),/host bits/);
  for(const expr of ['Percent(80)==MB(80)','GB(1).convert!(Percent)','MB(500)+GB(1)']){
   assert.throws(()=>compiler.checkProgram(`data bad=${expr};${answer}`),/incompatible|unit|business type|arithmetic/);
  }
