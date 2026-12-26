@@ -72,7 +72,7 @@ just exam "$PORT" wait 60
 - `Approval` 需要考官审核后执行 `just exam "$PORT" approve s1 "$ITEM_ID" Allow` 或选择 `Reject`。
 - 没有待办时继续 `wait`。用 `list` 查看会话和剩余队列，用 `report s1` 生成逐问统计报告。用 `help` 查看其他命令。
 
-多会话可沿用插件的决策格式，例如 `just exam "$PORT" decide '{"items":{"s1":{"kind":"Advance"},"s2":{"kind":"Follow"}},"timeout":60}'`。决策默认立即返回，`wait` 默认等 60 秒。等待不阻塞其他 CLI。批量决策若有失败，先核对各项回执，避免重发成功项。
+多会话可沿用插件的决策格式，例如 `just exam "$PORT" decide '{"decides":{"s1":{"kind":"Advance"},"s2":{"kind":"Follow"}},"timeout":60}'`。决策默认立即返回，`wait` 默认等 60 秒。等待不阻塞其他 CLI。批量决策若有失败，先核对各项回执，避免重发成功项。
 
 用 `touch "${DEPLOY_ROOT:-.deploy}/$PORT/exam-service/.ctrl"` 重启考官。重启后从本地进度恢复队列和派发记录，向考生重新订阅待办。考生登录链接更换后也要重启考官。若 `list` 返回 `retryAdvance: true`，用 `advance` 复用原请求 ID 重试。已有会话可用 `attach` 接入，再通过 `decide` 发送 `Follow` 关注，接入前的派题记录不计入本服务报告。
 

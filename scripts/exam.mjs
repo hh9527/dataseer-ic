@@ -13,7 +13,7 @@ if (command === 'help') {
   wait [秒数]                       默认 60，0 立即返回
   answer 会话名 待办ID '{"问题ID":["p0"]}'
   approve 会话名 待办ID Allow|Reject
-  decide '{"items":{"s":{"kind":"Advance"}},"timeout":0}'
+  decide '{"decides":{"s":{"kind":"Advance"}},"timeout":0}'
   report [会话名 ...]
 JSON 参数写 - 时从标准输入读取。决策默认立即返回。`);
   process.exit(0);
