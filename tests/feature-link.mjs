@@ -274,7 +274,7 @@ for (const dialect of ['Sqlite','Uql']) {
       const perSample = 'top_per({id:s.res_id,clock:s.ts},desc(s.ts),1)';
       const perDevice = 'top_per({id:s.res_id},desc(s.ts),1)';
       const term = 'case_when(s.res_id == ic::NetworkDeviceById("a") && s.ts < cutoff,1,0)';
-      const moved = compiler.compile(keyed(term,`HIT |> ${perSample}`)).bindings.get('n').modelPlan.checked;
+      const moved = compiler.compile(keyed(term,`HIT |> ${perSample}`)).manifest.plans.n.plan;
       assert.ok(moved.prefix.some(part => /CASE WHEN[\s\S]*ROW_NUMBER\(/i.test(part.sql)),
         'a partition containing every operand permits delayed expression evaluation');
       for (const ops of ['HIT',`HIT |> ${perSample} |> ${perDevice}`,`${perSample} |> HIT |> ${perDevice}`,

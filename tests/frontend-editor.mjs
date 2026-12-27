@@ -15,13 +15,13 @@ export function testEditor(compiler){
  const source=query+'\nanswer tree! {Answer [Table(data=rows)]};';
  const doc=open(source);
  assert.deepEqual(diagnostics,[]);
- assert.ok(doc.program.references.some(r=>r.at===source.indexOf('d.name')&&r.symbol==='ic::NETWORK_DEVICE.name'));
- assert.ok(doc.program.treeNodes.some(n=>n.at===source.indexOf('Table')&&n.contract));
+ assert.ok(doc.summary.references.some(r=>r.at===source.indexOf('d.name')&&r.symbol==='ic::NETWORK_DEVICE.name'));
+ assert.ok(doc.summary.treeNodes.some(n=>n.at===source.indexOf('Table')&&n.contract));
  for(const word of ['name})','Table','rows)']){
   const hover=server.handle('textDocument/hover',{textDocument:{uri},position:positionAt(source,source.indexOf(word))});
   assert.ok(hover?.contents,word);
  }
- assert.ok(open(query).program.bindings.has('rows'));
+ assert.ok(open(query).summary.declarations.has('rows'));
  for(const [bad,word,code] of [
   [source.replace('d.name','d.missing'),'d.missing','unknown-model-member'],
   [source.replace('$.name','$.missing'),'$.missing','unknown-projected-column'],
@@ -34,7 +34,7 @@ export function testEditor(compiler){
   assert.deepEqual(d.range,{start:positionAt(bad,at),end:positionAt(bad,at+word.length)},JSON.stringify(d));
   assert.doesNotMatch(d.message,/@model-diag/);
   assert.match(d.message,/原因：.*修复建议：/s);
-  assert.throws(()=>compiler.checkProgram(bad),e=>e.diagnostics.length===1&&e.diagnostics[0].expression===word&&e.diagnostics[0].stage==='model');
+  assert.throws(()=>compiler.checkSummary(bad),e=>e.diagnostics.length===1&&e.diagnostics[0].expression===word&&e.diagnostics[0].stage==='model');
  }
  for(const [scan,member] of [
   ['from(ic::NETWORK_DEVICE as d)','name'],
@@ -58,7 +58,7 @@ export function testEditor(compiler){
  assert.deepEqual(diagnostics[0].range.start,positionAt(broken,broken.indexOf(';')));
  const draft='data row = {n:1}; data result = row.;';
  const partial=open(draft);
- assert.equal(partial.program,undefined);
+ assert.equal(partial.summary,undefined);
  assert.ok(partial.partialTypes.get('row').fields.n);
  const before=compiler.bridge.stats.requests;
  const completion=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(draft,draft.indexOf('row.')+4)});
@@ -66,7 +66,7 @@ export function testEditor(compiler){
  assert.equal(compiler.bridge.stats.requests,before);
  const unfinished=query+'\nanswer tree! {Answer [Table(data=rows,spec={columns:[$.]})]};';
  const recovered=open(unfinished);
- assert.equal(recovered.program,undefined);
+ assert.equal(recovered.summary,undefined);
  assert.ok(recovered.partialTypes.get('rows').inner.fields.name);
  const columns=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(unfinished,unfinished.lastIndexOf('$.')+2)});
  assert.deepEqual(columns.items.map(i=>i.label),['name']);

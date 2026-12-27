@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {check as checkSource,resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
-import {openModel} from '../vendors/dari/tests/legacy-model.ts';
+import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 import {createIntegration, createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
 import {openModelSession} from '../vendors/dari/packages/dari-model/src/telora-model.ts';
@@ -61,13 +60,12 @@ for (const dialect of ['Sqlite', 'Uql']) {
     const enrich = 'lookup_identity($.key,$.tag,"label")';
     const labels = `${lookupKeys} |> ${enrich}`;
     if (dialect === 'Sqlite') {
-      const bridge = await openModel(model,dialect);
       const db = new DatabaseSync(':memory:');
       try {
         const source = navigation(labels)
           .replace('device:dev.label}) |> count()', 'key:dev.key,device:dev.label}) |> order_by(asc($.n)) |> top(5)')
           .replace('UseValue(ref=n)','Table(data=n)');
-        const {sql,bindings} = bridge.bind(checkSource(source,bridge.model).bindings.get('n').modelPlan,[]);
+        const {sql,bindings} = compiler.prepare(compiler.previewProgram(source).queries.find(q=>q.id==='n').plan,[]);
         db.exec(`CREATE TABLE T_CURRENT_ALARM(CSN INTEGER,MEDN TEXT);
           CREATE TABLE EntNetworkElementView(id TEXT,name TEXT);
           CREATE TABLE PhysicalServerView(id TEXT,name TEXT);
@@ -85,7 +83,7 @@ for (const dialect of ['Sqlite', 'Uql']) {
         assert.equal(sql.split(reader).length,2);
         assert.deepEqual(rows(sql.replace(reader,'FROM lookup_snapshot AS target')),
           [[1,'n1',null],[2,'n2','switch'],[3,'n1',null]]);
-      } finally { db.close(); await bridge.close(); }
+      } finally { db.close(); }
     }
     assert.equal(await execute(navigation(labels)),all);
     assert.equal(await execute(navigation(`${labels} |> project({label:$.label})`)),all);

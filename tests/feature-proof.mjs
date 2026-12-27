@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {check} from '../vendors/dari/packages/dari-core/src/index.ts';
-import {openModel} from '../vendors/dari/tests/legacy-model.ts';
+import {openModelSession} from '../vendors/dari/packages/dari-model/src/telora-model.ts';
 import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 
 const [model] = process.argv.slice(2);
 // Exercise the protocol directly so a surface rewrite cannot erase the
 // boundary between a pending pivot and the viewport consuming it.
 async function checkResultShapes(dialect) {
-  const bridge=await openModel(model,dialect);
-  const prove=plan=>bridge.checkWire(JSON.stringify(plan));
+  const {bridge,request}=await openModelSession(model,dialect);
+  const prove=intent=>request('ontology/model',{method:'transform',input:{intent,dialect,max_rows:bridge.contract.default_max_rows}});
   const step=(kind,body={},id=kind)=>({kind,body,id});
   const append=(input,...steps)=>({...input,steps:[...input.steps,...steps]});
   const derived=(input,...steps)=>({source:{kind:'regroup',inputs:[input]},steps});
@@ -91,7 +90,7 @@ async function checkResultShapes(dialect) {
       assert.throws(()=>prove({source:{kind:'union_all',inputs:[closed,closed]},steps:[]}),
         /requires a table input|outermost/);
     }
-  } finally { bridge.close(); }
+  } finally { await bridge.close(); }
 }
 const lookup = ({predicate='', narrow='', aliases='tag:$.kind,key:$.id', prefix='',
   domain='a.main_resource_domain', id='a.main_device_id', flat=false}={}) => `
@@ -106,12 +105,12 @@ const lookup = ({predicate='', narrow='', aliases='tag:$.kind,key:$.id', prefix=
     ${narrow ? `|> project({key:${narrow==='key'?'deny_none($.key)':'$.key'},tag:${narrow==='tag'?'deny_none($.tag)':'$.tag'},total:$.total})` : ''}
     |> order_by(desc($.total)) |> top(10)
     |> lookup_identity($.key,$.tag,"label")
-  }; answer tree! {Answer []};`;
+  }; answer tree! {Answer [Table(data=result)]};`;
 
 async function checkNullableLookup(dialect) {
-  const bridge=await openModel(model,dialect);
+  const compiler=await createIntegration({model,dialect,checkOnly:true});
   try {
-    const plan=options => bridge.bind(check(lookup(options),bridge.model).bindings.get('result').modelPlan,[]);
+    const plan=options => compiler.prepare(compiler.previewProgram(lookup(options)).queries.find(q=>q.id==='result').plan,[]);
     const all=plan({});
     for (const [tested,narrow] of [['tag','key'],['key','tag']]) {
       const predicate=`is_some($.${tested})`;
@@ -129,14 +128,14 @@ async function checkNullableLookup(dialect) {
     const prefix='|> connect(deny_none(a->main_device) as d) |> connect(deny_none(d->main_alarms) as b)';
     assert.throws(()=>plan({prefix,id:'b.main_device_id'}),/composite dimension from one source/);
     // Even two individually valid keys cannot exchange discriminators.
-    const lookupPair=tag=>check(`data result=query! {
+    const lookupPair=tag=>compiler.compile(`data result=query! {
       from(ic::CURRENT_ALARM as a) ${prefix}
       |> group_by({first:allow_none({kind:a.main_resource_domain,id:a.main_device_id}),
                    second:allow_none({other:b.main_resource_domain,ref:b.main_device_id})})
       |> project({tag:$.${tag},key:$.id,n:count()})
       |> filter(is_some($.key)) |> order_by(desc($.n)) |> top(5)
       |> lookup_identity($.key,$.tag,"label")
-    }; answer tree! {Answer []};`,bridge.model);
+    }; answer tree! {Answer []};`);
     lookupPair('kind');
     assert.throws(()=>lookupPair('other'),/discriminator/);
     if (dialect==='Sqlite') {
@@ -165,7 +164,7 @@ async function checkNullableLookup(dialect) {
         }
       } finally { db.close(); }
     }
-  } finally { bridge.close(); }
+  } finally { await compiler.close(); }
 }
 // The peer's name is required on matched rows only. Grouping and renaming
 // must preserve both alternatives until the filter excludes unmatched rows.

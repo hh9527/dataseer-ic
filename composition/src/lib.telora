@@ -1,6 +1,7 @@
 use model_ic::{published};
 use dari::{parse,queries,Input};
 use ontology::publication as publication;
+use std::array as array;
 use std::codec as codec;
 use std::http as http;
 use std::transform_service as service;
@@ -20,8 +21,25 @@ impl service::TransformService for Compiler {
             let batch = match analysis.batch {
                 Some(b) => publication::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
             };
-            Value::Object({batch,artifact:codec::encode(analysis.artifact),hints:codec::encode(analysis.hints),operations:codec::encode(analysis.operations),issues:codec::encode(analysis.issues),
-                parsed:codec::encode(analysis.parsed),diagnostics:codec::encode(analysis.diagnostics)})
+            let artifact = codec::encode(analysis.artifact);
+            let issues = codec::encode(analysis.issues);
+            if request.method == "dari.compile" {
+                # Keep the layout and presentation evidence separate from editor data.
+                let inferences = array::map(analysis.parsed.inferences,fn(d) {
+                    let components = array::map(d.components,fn(c) {
+                        Value::Object({name:Value::String(c.name),at:Value::Int(c.at),inputs:codec::encode(c.inputs)})
+                    });
+                    Value::Object({name:Value::String(d.name),at:Value::Int(d.at),role:Value::String(d.role),
+                        logical:codec::encode(d.logical),nullable:codec::encode(d.nullable),declared:codec::encode(d.declared),
+                        list:codec::encode(d.list),scalar:codec::encode(d.scalar),record:codec::encode(d.record),
+                        shape:codec::encode(d.shape),fields:codec::encode(d.fields),components:Value::Array(components)})
+                });
+                let parsed = Value::Object({contract_id:Value::String(analysis.parsed.contract_id),inferences:Value::Array(inferences)});
+                Value::Object({batch,artifact,issues,parsed})
+            } else {
+                Value::Object({batch,artifact,issues,hints:codec::encode(analysis.hints),
+                    parsed:codec::encode(analysis.parsed),diagnostics:codec::encode(analysis.diagnostics)})
+            }
         } else {
             publication::dispatch(self.model, input)
         }

@@ -427,9 +427,14 @@ test-dari-js port model='dist/dari_ic.wasm':
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
 
+# 逐题核对两次全卷执行的渲染、分页请求、绑定和有序行集。
+[positional-arguments]
+test-reference-pages before after:
+    node tests/reference-pages.mjs "$1" "$2"
+
 # 在 test-frontend-sql 全量输出目录核对模板与模拟内联长度。
 [positional-arguments]
-test-uql-length output expected_queries='650':
+test-uql-length output expected_queries='496':
     node tests/uql-length.test.mjs
     node tests/uql-length.mjs "$1" "$2"
 
