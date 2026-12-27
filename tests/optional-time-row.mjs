@@ -4,6 +4,7 @@ import {createIntegration, createExecution} from '../vendors/dari/packages/dari-
 import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
 
 const [model,database] = process.argv.slice(2);
+const context = {epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'};
 const failures = [];
 for (const files of [['ok-time-rows.dari','ok-optional-cpu-row.dari'],['bug-optional-time-row.dari']]) {
   for (const dialect of ['Sqlite','Uql']) {
@@ -16,7 +17,7 @@ for (const files of [['ok-time-rows.dari','ok-optional-cpu-row.dari'],['bug-opti
           const host = createExecution({model,database,dialect,
             uql:dialect === 'Uql' ? openUqlReferenceExecutor(database) : undefined},artifact,source);
           try {
-            await resolve(host.program,{}, {model:host.executor,contextContractId:artifact.contextContractId});
+            await resolve(host.program,{}, {model:host.executor,context,contextContractId:artifact.contextContractId});
           } finally { await host.close(); }
           console.log(dialect,file,'通过');
         } catch (error) {

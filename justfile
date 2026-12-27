@@ -408,7 +408,7 @@ test-exam-service:
 
 # 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
 [positional-arguments]
-test-reference-sql port output pattern='.' model="vendors/lab-ontology/dist/ontology_ic.wasm":
+test-reference-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
 
 [positional-arguments]
@@ -418,6 +418,10 @@ test-frontend-execution port model='dist/dari_ic.wasm':
 [positional-arguments]
 test-optional-time-row port model='dist/dari_ic.wasm':
     node tests/optional-time-row.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-dari-js port model='dist/dari_ic.wasm':
+    node tests/dari-js.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
@@ -476,8 +480,8 @@ build-composition:
 test-model-proof filter='surface_rows': telora
     vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/model_ic test "$1"
 
-test-frontend:
-    node tests/frontend.mjs dist/dari_ic.wasm
+test-frontend model='dist/dari_ic.wasm':
+    node tests/frontend.mjs {{quote(model)}}
 
 test-dari-types:
     npm --prefix vendors/dari run typecheck

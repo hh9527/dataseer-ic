@@ -1,0 +1,22 @@
+# 同一采样行供时间和 CPU 两处消费。隐藏时不查询，CPU 为空时仍能读取外层行的时间。
+type Params = Schema({show:Bool});
+data params:Params = input();
+data rows = query! {
+  from(ic::DEVICE_CPU_SAMPLES as s)
+  |> project({v:s.ts,cpu:s.cpu_usage})
+  |> order_by(desc($.v))
+  |> top(1)
+};
+data row = rows |> into_opt();
+data stamp = map_opt(row,$.v);
+data cpu = map_opt(row,$.cpu);
+data fmt = {time_zone:TimeZone("UTC"),date_style:DateStyle::Time};
+answer tree! {
+  Answer [if params.show [
+    if let Some(r) = row [
+      p ["有采样"],
+      if let Some(r) = cpu [UseValue(ref=r)] else [p ["CPU 为空"],UseValue(ref=r.v,format=fmt)]
+    ] else [p ["无采样"]],
+    if let Some(t) = stamp [UseValue(ref=t,format=fmt)] else [p ["无时间"]]
+  ] else [p ["已隐藏"]]]
+};
