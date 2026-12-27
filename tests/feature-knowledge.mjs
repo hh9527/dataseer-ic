@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {fetchWasmGcKnowledge} from '../vendors/dari/packages/dari-model/src/telora-model.ts';
 import {buildRetrievalIndex, renderWholeVocabulary} from '../vendors/dari/packages/dari-model/src/retrieval.ts';
 import {discoverConcepts, renderConcepts} from '../vendors/dari/packages/dari-model/src/concept-knowledge.ts';
@@ -99,3 +101,36 @@ for (const [from, role] of [[category.dataset, 'main_server_device'], [system.da
     `Missing ${from}->${role} to ${to}`);
 }
 console.log('Chinese discovery and vocabulary, seven public member cards and three server routes passed');
+
+// Follow the published short names through discovery to the individual scope cards.
+for (const term of ['ALL_DEVICES', 'WithFan', '全量设备']) {
+  if (term !== '全量设备') assert.ok(words.has(term), `vocab missing ${term}`);
+  const hit = discover({entity: term});
+  const receipt = renderConcepts({}, {data: {queries: [hit]}, contracts: {}}).map(b => b.text).join('\n');
+  explains({symbol: term, text: receipt}, 'ic::ALL_DEVICES', 'ic::WithFan', 'ops::filter_in!');
+}
+for (const symbol of ['ic::ALL_DEVICES', 'ic::WithFan', 'ic::AbstractDevice::fans']) {
+  const data = readPoints(graph, {ids: [symbol]});
+  const [item] = data.items;
+  const datasets = readPoints(graph, {ids: item.facts.datasets}).items;
+  const contracts = infoContracts(contractModel, datasets);
+  item.facts.datasetSymbols = item.facts.datasets.map(id => contracts[id].dataset);
+  const text = renderInfo({ids: [symbol]}, {data}).map(b => b.text).join('\n');
+  explains({symbol, text}, 'from_union!', 'filter_in!', '域内', '域外保留', '局部别名', '叠加', '独立关系', 'union_all!');
+  if (item.kind === 'UnionTrait') explains({symbol, text}, 'filter_in!(ic::WithFan as', 'fans');
+  else explains({symbol, text}, 'ic::NETWORK_DEVICE', 'from_union!(ic::AbstractDevice, ic::ALL_DEVICES as d)');
+}
+console.log('UnionSet and Trait discovery and scoped filter guidance passed');
+
+// Compile the published example itself so field, role and syntax drift fail here.
+const guide = readFileSync(new URL('../vendors/dari/docs/INTEGRATION.md', import.meta.url), 'utf8');
+const scoped = [...guide.matchAll(/```dari\n([\s\S]*?)```/g)].map(m => m[1]).find(s => s.includes('filter_in!'));
+assert.ok(scoped, 'Missing scoped union example');
+for (const term of ['ic::NETWORK_DEVICE as n', 'n.name', 'ic::WithFan as f', 'exists(f->fans)']) {
+  assert.ok(scoped.includes(term), `Union example missing ${term}`);
+}
+for (const dialect of ['Sqlite', 'Uql']) {
+  const compiler = await createIntegration({model, dialect, checkOnly: true});
+  try { compiler.compile(scoped); } finally { await compiler.close(); }
+  console.log(dialect, 'documented scoped union example passed');
+}

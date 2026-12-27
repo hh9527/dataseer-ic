@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 import {createIntegration, createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
@@ -7,6 +8,7 @@ import {openSqlite} from '../vendors/dari/packages/dari-model/src/sqlite-executo
 import {openModel} from '../vendors/dari/tests/legacy-model.ts';
 
 const [model, database] = process.argv.slice(2);
+const abstractEndpoint = readFileSync(new URL('./dari-cases/D4-001/ok-union-abstract-endpoint.dari',import.meta.url),'utf8');
 const source = (branch, steps) => `data result=query! {
   union_all!(ic::AbstractDevice,[${branch},from(ic::SERVER_DEVICE)] as d)
   |> ${steps}
@@ -135,6 +137,13 @@ for (const dialect of ['Sqlite','Uql']) {
     const inner = slots.replace('allow_none','deny_none');
     const totalRows = 'project({id:d.device_id}) |> count()';
     const uniqueRows = 'project({id:d.device_id}) |> count_distinct($.id)';
+    const keys = input => compiler.checkProgram(`data result=query! {
+      ${input} |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(10)
+    }; answer tree! {Answer []};`).bindings.get('result').modelPlan.checked.key_columns;
+    const allDevices = 'from_union!(ic::AbstractDevice,ic::ALL_DEVICES as d)';
+    const twice = `union_all!(ic::AbstractDevice,[${network},${network}] as d)`;
+    assert.deepEqual(keys(allDevices),['id']);
+    assert.equal(keys(twice),null);
     const bag = await run(inner,totalRows);
     const unique = await run(inner,uniqueRows);
     assert.notEqual(bag,unique,`${dialect} fixture must contain repeated device keys`);
@@ -370,6 +379,103 @@ for (const dialect of ['Sqlite','Uql']) {
       assert.equal(count,await execute(classes(predicate,true)),`${dialect} ${predicate}`);
       if (predicate.includes('&&')) assert.equal(count,none);
     }
+    compiler.compile(abstractEndpoint);
+    // Keep the execution fixture independent of the rolling window in D4-001.
+    const alarmDevices = (relation,key) => `from(ic::CURRENT_ALARM as a)
+      |> connect(deny_none(a->${relation}) as d)
+      |> project({seq:a.alarm_sequence_number,dev:d.${key}})`;
+    const main = alarmDevices('main_device','device_id');
+    const related = alarmDevices('related_network_devices','id');
+    const aligned = `union_all!(ic::AbstractDevice,[${main},${related}] as d)`;
+    const size = input => `data result=query! {${input} |> count()}; answer tree! {Answer [UseValue(ref=result)]};`;
+    assert.throws(()=>compiler.compile(size(aligned.replace('deny_none','allow_none'))),/matched endpoint/);
+    assert.throws(()=>compiler.compile(size(aligned.replace('dev:d.device_id','dev:d.name'))),/complete identity/);
+    const leftCount = await execute(size(main),true);
+    const rightCount = await execute(size(related),true);
+    assert.ok(leftCount > 0 && rightCount > 0);
+    assert.equal(await execute(size(aligned),true),leftCount + rightCount);
+    const frequencies = (input,key='$.dev') => execute(`data result=query! {
+      ${input} |> group_by({dev:${key}}) |> project({dev:$.dev,n:count()})
+      |> order_by(desc($.n),asc($.dev)) |> top(100)
+    }; answer tree! {Answer [Table(data=result)]};`,true);
+    // Only compare keys seen on all three pages. Missing keys may be clipped.
+    const left = await frequencies(main);
+    const right = await frequencies(related);
+    const union = await frequencies(aligned,'d.device_id');
+    let shared = 0;
+    for (const {dev,n} of union) {
+      const a = left.find(row=>row.dev === dev);
+      const b = right.find(row=>row.dev === dev);
+      if (!a || !b) continue;
+      assert.equal(n,a.n + b.n,`${dialect} ${dev}`);
+      if (a.n > 1 && b.n > 1) shared++;
+    }
+    assert.ok(shared > 0,'expected repeated devices shared by both alarm branches');
+
+    // Compare scoped filters with independent scans of the affected members.
+    const countRows = input => execute(size(input),true);
+    const onNetwork = predicate => ` |> filter_in!(ic::NETWORK_DEVICE as n, ${predicate})`;
+    const named = allDevices + onNetwork('n.name != ""');
+    const networkCount = await countRows(network);
+    const deviceCount = await countRows(allDevices);
+    const outside = deviceCount - networkCount;
+    assert.ok(networkCount > 0 && outside > 0);
+    assert.equal(await countRows(named),outside + await countRows(`${network} |> filter(n.name != "")`));
+    const roots = onNetwork('is_none(n.parent_device_id)');
+    const products = onNetwork('n.product_name != ""');
+    const rootCount = await countRows(`${network} |> filter(is_none(n.parent_device_id))`);
+    const selected = await countRows(`${network} |> filter(is_none(n.parent_device_id) && n.product_name != "")`);
+    assert.ok(selected > 0 && selected < rootCount && rootCount < networkCount);
+    const missingProducts = await countRows(`${network} |> filter(is_none(n.product_name))`);
+    assert.ok(missingProducts > 0);
+    assert.equal(await countRows(allDevices + onNetwork('is_none(n.product_name)')),outside + missingProducts);
+    assert.equal(await countRows(allDevices + roots),outside + rootCount);
+    const narrowed = allDevices + roots + products;
+    assert.equal(await countRows(narrowed),outside + selected);
+    assert.equal(await countRows(`${narrowed} |> filter(${device})`),selected);
+    const serverCount = await countRows('from(ic::SERVER_DEVICE)');
+    assert.ok(serverCount > 0 && serverCount < outside);
+    const noServers = ' |> filter_in!(ic::SERVER_DEVICE as n, n.name != n.name)';
+    assert.equal(await countRows(narrowed + noServers),outside - serverCount + selected);
+    assert.deepEqual(keys(narrowed),['id']);
+    // Moving a member filter ahead of selection can change the selected rows.
+    for (const selection of [
+      'top(1)',
+      'project({id:d.device_id}) |> order_by(asc($.id)) |> nth(1)',
+      'filter(d.device_id == max(d.device_id))',
+    ]) {
+      assert.throws(() => compiler.compile(size(`${allDevices} |> ${selection}${roots}`)),
+        /filter_in! requires a bound union source/, `${dialect}: filter_in! after ${selection}`);
+    }
+    // An aligned bag exposes the common row, not private member fields.
+    assert.equal(await countRows(twice),2 * networkCount);
+    assert.throws(()=>compiler.compile(size(twice + roots)),/filter_in! requires a bound union source/);
+
+    const withFan = 'from_union!(ic::AbstractDevice + ic::WithFan,ic::ALL_DEVICES as d)';
+    const fanDomainCount = await countRows(withFan);
+    const havingFans = await countRows(`${withFan} |> filter(exists(d->fans))`);
+    assert.ok(havingFans > 0 && havingFans < fanDomainCount && fanDomainCount < deviceCount);
+    const onFan = predicate => ` |> filter_in!(ic::WithFan as f, ${predicate})`;
+    const fans = onFan('exists(f->fans)');
+    assert.equal(await countRows(allDevices + fans),deviceCount - fanDomainCount + havingFans);
+    const noFans = onFan('!exists(f->fans)');
+    for (const filters of [fans + noFans,noFans + fans]) {
+      assert.equal(await countRows(allDevices + filters),deviceCount - fanDomainCount);
+    }
+    // Reuse the alias with different thresholds so a shared witness slot is observable.
+    const multipleFans = await countRows(`${withFan} |> filter(exists(d->fans,2))`);
+    assert.ok(multipleFans > 0 && multipleFans < havingFans);
+    assert.equal(await countRows(allDevices + fans + onFan('!exists(f->fans,2)')),
+      deviceCount - fanDomainCount + havingFans - multipleFans);
+    const nonServerFans = await countRows(`${withFan} |> filter(exists(d->fans))
+      |> filter(d.resource_domain != ic::ResourceDomain::Server)`);
+    assert.ok(nonServerFans > 0 && nonServerFans < havingFans);
+    for (const filters of [fans + noServers,noServers + fans]) {
+      assert.equal(await countRows(allDevices + filters),deviceCount - fanDomainCount + nonServerFans);
+    }
+    assert.throws(()=>compiler.compile(size(`${named} |> filter(n.name != "")`)),/unknown alias n/);
+    assert.throws(()=>compiler.compile(size(`${allDevices} |> filter_in!(ic::SITE as s, s.name != "")`)),
+      /filter_in! requires a selected union member or trait/);
     console.log(dialect, 'aligned union feature composition passed');
   } finally { await compiler.close(); }
 }
