@@ -1,0 +1,34 @@
+# 同源表格位于不同层级，翻页状态应独立。未命中分支不能留下组件或实例。
+data devices = query! {
+    from(ic::PON_ONU as o)
+    |> project({id: o.id, name: o.name})
+    |> order_by(asc($.name), asc($.id))
+    |> fit_to_view()
+};
+data bars = table([{name: "甲", n: 7}, {name: "乙", n: 12}]);
+report detail = tree! { Report(title = "明细报告") [Table(data = bars)] };
+answer tree! {
+    Answer [
+        section(id = "summary", class = "card", lang = "zh", title = "概览") [
+            h1 ["嵌套交付"],
+            div [Grid(cols = 2) [
+                Note(title = "左栏") [
+                    p ["分支之前"],
+                    if devices.total_count > 0 [
+                        Table(data = devices, spec = {columns: [$.name, $.id], labels: {name: "设备名", id: "编号"}})
+                    ] else [p ["未命中分支"], Table(data = bars)],
+                    p ["分支之后"]
+                ],
+                Note(title = "右栏") [
+                    if devices.total_count == 0 [p ["未命中分支"]] else [
+                        BarChart(data = bars, spec = {category: $.name, value: $.n})
+                    ]
+                ]
+            ]],
+            Kpi(label = "设备数", note = "台") [UseValue(ref = devices.total_count)],
+            p ["详见", UseReport(ref = detail)]
+        ],
+        Table(data = devices, spec = {columns: [$.id, $.name], labels: {id: "编号", name: "设备名"}}),
+        Table(data = bars)
+    ]
+};

@@ -1,10 +1,9 @@
-import {createIntegration as createLegacy} from '../vendors/dari/tests/legacy-model.ts';
-import {legacyCompile} from './legacy-compiler.mjs';
 // Run with `just test-reference-sql PORT OUTPUT_DIRECTORY [QUESTION_PATTERN]`.
 // The UQL reference executor runs on the same fixture, not a OneQuery server.
 import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { checkPresentation } from './presentation.mjs';
 import { resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
 import { createIntegration, createExecution } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { loadUqlExecutor } from '../vendors/dari/packages/dari-model/src/uql-executor.ts';
@@ -14,7 +13,6 @@ import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-ex
 const [model, database, out, pattern = '.'] = process.argv.slice(2);
 if (!out) throw Error('Expected model, database, output directory and optional question pattern');
 const external = process.argv[6] === 'external';
-const frontend = external || process.argv[6] === 'frontend';
 const adapter = process.argv[7];
 if (external && !adapter) throw Error('Expected UQL executor module');
 const filter = new RegExp(pattern);
@@ -40,7 +38,7 @@ async function openHost(dialect, driver) {
     },
     close: () => driver.close(),
   };
-  const host = await (frontend?createIntegration:createLegacy)({ model, dialect, checkOnly:true });
+  const host = await createIntegration({ model, dialect, checkOnly:true });
   return { host, driver, queries, dialect, recorder };
 }
 
@@ -69,13 +67,13 @@ async function run({ host, queries, driver, dialect, recorder }, src) {
   const before = host.bridge.stats.requests;
   let stage = 'check';
   try {
-    const artifact = structuredClone(frontend ? host.compile(src) : legacyCompile(host,src,dialect));
+    const artifact = structuredClone(host.compile(src));
     stage = 'load';
     const loaded = createExecution({dialect,[dialect.toLowerCase()]:recorder},artifact,src,host.checker.implementationId);
     const plan = loaded.program;
     if (queries.length || plan.model) throw Error('compiler or loader crossed execution boundary');
-    const needsQuery = [...plan.bindings.values()].some(b => b.modelPlan);
-    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected compile_program count');
+    if (artifact.format !== 'dari-js' || !artifact.executable || artifact.manifest.dialect !== dialect) throw Error('invalid JS artifact');
+    if (host.bridge.stats.requests - before !== 1) throw Error('unexpected compile_program count');
     stage = 'resolve';
     const executor = {
       ...loaded.executor,
@@ -90,9 +88,15 @@ async function run({ host, queries, driver, dialect, recorder }, src) {
     const answer = await resolve(plan, {}, {
       model: executor, contextContractId: host.options.contextContractId, context, interactiveAnswer: true,
     });
-    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected proof replay during execution');
-    if (needsQuery && !queries.length) throw Error('no SQL executed');
-    return { queries, results, document: answer.dataDocument, warnings: plan.warnings.map(w => w.code) };
+    if (host.bridge.stats.requests - before !== 1) throw Error('unexpected proof replay during execution');
+    if (results.length && !queries.length) throw Error('no SQL executed');
+    stage = 'presentation';
+    checkPresentation(answer.answerTree,answer.answerWidgets);
+    const widgets = JSON.parse(JSON.stringify(answer.answerWidgets));
+    checkPresentation(answer.answerTree,widgets);
+    return { queries, results, document: answer.dataDocument, text: answer.answer, html: answer.answerHtml,
+      answerTree: answer.answerTree, widgets,
+      warnings: plan.warnings.map(w => w.code) };
   } catch (e) {
     return { queries, results, stage, error: e.diagnostics?.map(d => d.message).join(' | ') ?? e.message };
   }
@@ -124,6 +128,22 @@ try {
     if (!problems.length) {
       if (!isDeepStrictEqual(JSON.parse(json(a.results)), JSON.parse(json(b.results)))) problems.push('result mismatch');
       if (a.document !== b.document) problems.push('document mismatch');
+      for (const key of ['answerTree','widgets']) {
+        if (!isDeepStrictEqual(a[key],b[key])) problems.push(`${key} mismatch`);
+      }
+      for (const key of ['text','html']) {
+        if (typeof a[key] !== 'string' || a[key] !== b[key]) problems.push(`${key} mismatch`);
+      }
+    }
+    if (process.env.REFERENCE_BASELINE) {
+      const baseline = JSON.parse(readFileSync(join(process.env.REFERENCE_BASELINE,id+'.json'),'utf8'));
+      if (!isDeepStrictEqual(context,baseline.context)) problems.push('baseline context mismatch');
+      for (const [dialect,result] of [['sqlite',a],['uql',b]]) {
+        const current = JSON.parse(json(result));
+        for (const key of ['queries','results','document','text','html','warnings']) {
+          if (!isDeepStrictEqual(current[key],baseline[dialect][key])) problems.push(`${dialect} baseline ${key} mismatch`);
+        }
+      }
     }
     writeFileSync(join(out, id + '.json'), json({ context, sqlite: a, uql: b, externalExecutor: external ? basename(adapter) : undefined }), { mode: 0o600 });
     console.log(id, problems.join(' | ') || 'OK', a.queries.length, b.queries.length);

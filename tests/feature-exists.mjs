@@ -24,8 +24,8 @@ for (const dialect of ['Sqlite', 'Uql']) {
     return response.ok;
   }
   function reject(source, code, fragment, suggestion) {
-    const {issues,operations} = prove(source);
-    assert.equal(operations, null, source);
+    const {issues,artifact} = prove(source);
+    assert.equal(artifact, null, source);
     assert.deepEqual(issues.map(i => [i.asset,i.code]), [['hit',code]], JSON.stringify(issues));
     const [issue] = issues;
     assert.equal(Buffer.from(source).subarray(issue.start_byte,issue.end_byte).toString(), fragment);
@@ -102,8 +102,8 @@ for (const dialect of ['Sqlite', 'Uql']) {
     query('exists(x->kpis,2)'), query('exists(x->kpis as k,is_some(k.cpu_usage),2)'),
     query('exists(x->site as s,exists(s->network_devices as d,d.name == "A"))'),
   ]) {
-    const {issues,operations} = prove(source);
-    assert.ok(operations, `${source}\n${JSON.stringify(issues)}`);
+    const {issues,artifact} = prove(source);
+    assert.ok(artifact, `${source}\n${JSON.stringify(issues)}`);
   }
   console.log(dialect,'exists diagnostics and legal forms passed');
 }

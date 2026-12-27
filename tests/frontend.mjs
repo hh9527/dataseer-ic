@@ -1,13 +1,16 @@
 import {testDisplay} from '../vendors/dari/tests/frontend-display.mjs';
 import {SourceOffsets} from '../vendors/lab-ontology/query/src/source.ts';
-import {createIntegration} from '../vendors/dari/tests/legacy-model.ts';
-import { parse as legacyParse } from '../vendors/dari/packages/dari-core/src/syntax.ts';
+import {createIntegration} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import { resolve } from '../vendors/dari/packages/dari-core/src/runtime.ts';
-import { check } from '../vendors/dari/packages/dari-core/src/compiler.ts';
 import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
 import { TeloraWasmGc } from '../vendors/dari/packages/dari-model/src/telora-wasm-gc.mjs';
 
+const compiler = await createIntegration({model:process.argv[2],dialect:'Sqlite',checkOnly:true});
+const check = compiler.checkProgram;
+const render = source => resolve(check(source),{}, {interactiveAnswer:true,model:compiler.executor,contextContractId:compiler.options.contextContractId,
+  context:{epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'}});
+try {
 const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
   readFileSync('vendors/dari/packages/dari-model/src/telora-host.wasm'));
 function request(method, input) {
@@ -103,7 +106,7 @@ for (const body of [
 }
 for (const test of ['True', 'False']) {
   const source = branch(`p ["before"], if ${test} [h1 ["title"], p ["body"]] else [], p ["after"]`);
-  const rendered = (await resolve(check(source))).answer;
+  const rendered = (await render(source)).answer;
   assert.match(rendered, /before[\s\S]*after/);
   if (test === 'True') assert.match(rendered, /before[\s\S]*title[\s\S]*body[\s\S]*after/);
   else assert.doesNotMatch(rendered, /title|body/);
@@ -146,18 +149,23 @@ const typedInputs = parse(`
   data params: Params = input();
   data rate = round(params.rate);
   data key: Key = {id: params.id};
+  type Nested = Schema({key: Key});
+  data nested: Nested = input();
+  data nestedId = nested.key.id;
   data wrong: String = params.id;
   data missing = input();
   data bad: Int = input();
   type Conflict = Key & Schema({id: String});
-  type Nested = Schema({key: Key});
+  type InvalidNestedTable = Table(Nested);
   type Invalid = Table(Int);
   data wrongRow: Key = {id: True};
   data wrongCall: Params = input(1);
 `).inferences;
-assert.deepEqual(typedInputs.slice(0,5).flatMap(x=>x.errors), []);
+assert.deepEqual(typedInputs.slice(0,8).flatMap(x=>x.errors), []);
 assert.deepEqual(typedInputs.slice(3,5).map(x=>[x.logical,x.nullable]), [['Percent',true],['Schema',false]]);
-assert.deepEqual(typedInputs.slice(5).map(x=>x.errors.length), Array(8).fill(1));
+assert.deepEqual(typedInputs.slice(6,8).map(x=>[x.logical,x.nullable]), [['Schema',false],['Int',false]]);
+assert.deepEqual(typedInputs.slice(8).map(x=>x.errors.length), Array(8).fill(1));
+assert.match(typedInputs.find(x=>x.name==='InvalidNestedTable').errors[0],/Table/);
 const records = parse(`
   data n = 1;
   data row = { n, rate: ratio(n, 2), score: Percent(10) };
@@ -215,41 +223,17 @@ for (const file of files) {
   const result = parse(src);
   assert.deepEqual(result.inferences.flatMap(d => [...d.errors, ...d.guards.flatMap(g => g.errors)]), [], file);
   assert.deepEqual(result.bindings.flatMap(d => d.problems), [], file);
-  assert.deepEqual(result.bindings.map(d => d.symbol.name), legacyParse(src).map(d => d.name), file);
+  assert.equal(result.bindings.length,result.declarations.length,file);
+  for (const [i,{symbol}] of result.bindings.entries()) {
+    const [start,end] = result.declarations[i];
+    assert.ok(symbol.at >= start && symbol.at < end,file);
+  }
   if (result.errors.length) failures.push([file, result.errors.slice(0, 2)]);
 }
 console.log(`${files.length - failures.length}/${files.length} reference answers parsed`);
 assert.deepEqual(failures.slice(0, 5), []);
 assert.equal(request('contract', {}).contract_id, contract.contract_id);
 
-// Compare the side-effect-free expression and tree instructions separately
-// from source offsets, which are bytes in Telora and UTF-16 in the old parser.
-function semantics(node) {
-  if (Array.isArray(node)) return node.map(semantics);
-  if (!node || typeof node !== 'object') return node;
-  if ('Element' in node) return semantics({k:'element', ...node.Element,attrs:node.Element.attrs.map(a=>({k:'field',...a}))});
-  if ('Text' in node) return ['literal',node.Text];
-  if ('Branch' in node) {
-    const {pattern,test,yes,no} = node.Branch;
-    return semantics({k:pattern ? 'iflet' : 'if', name:pattern ?? undefined,test,yes,no});
-  }
-  if (node.k === 'literal') return ['literal',node.value];
-  const keys = ['k','name','op','path','value','left','right','args','fields','items','bindings',
-    'result','base','field','attrs','children','test','yes','no'];
-  return Object.fromEntries(keys.filter(key=>node[key] !== undefined).map(key=>[key,semantics(node[key])]));
-}
-function compareOperations(source,operations,inline,file) {
-  const expected = legacyParse(source).filter(d=>d.k !== 'type' && !inline.includes(d.name));
-  assert.deepEqual(operations.map(b=>b.name),expected.map(d=>d.name),file);
-  for (const [i,binding] of operations.entries()) {
-    const {operation} = binding;
-    const {value} = expected[i];
-    const label = `${file} ${binding.name}`;
-    if (value.k === 'query') assert.equal(operation.Query,binding.name,label);
-    else if (value.k === 'tree') assert.deepEqual(semantics(operation.Tree),semantics([value.root]),label);
-    else assert.deepEqual(semantics(operation.ValueExpr),semantics(value),label);
-  }
-}
 // This service has no database, renderer or message transport. A proof
 // describes parameters and statements without acquiring any runtime data.
 for (const dialect of ['Sqlite','Uql']) {
@@ -283,7 +267,7 @@ for (const dialect of ['Sqlite','Uql']) {
   const rejected = [];
   for (const file of files) {
     const source = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
-    const {batch, diagnostics, parsed, issues, operations} = request('dari.queries', {source, dialect});
+    const {batch, diagnostics, parsed, issues, artifact} = request('dari.queries', {source, dialect});
     assert.deepEqual(issues, [], file);
     assert.deepEqual(parsed.inferences.flatMap(d => [...d.errors,...d.components.flatMap(c => c.errors),...d.guards.filter(g => !g.resolved)]), [], file);
     if (!batch?.accepted) {
@@ -291,21 +275,23 @@ for (const dialect of ['Sqlite','Uql']) {
       rejected.push([file, issues.map(d => d.message).slice(0,2)]);
       continue;
     }
-    assert.deepEqual(batch.queries.map(q => q.name), legacyParse(source).filter(d => d.value?.k === 'query').map(d => d.name), file);
+    const names = new Set(batch.queries.map(q=>q.name));
+    assert.deepEqual(batch.queries.map(q=>q.name),parsed.bindings.map(b=>b.symbol.name).filter(n=>names.has(n)),file);
     // A relation used only as another query's input is lowered inline. Every
     // independently consumed declaration must have an inferred type.
     const inline = batch.queries.filter(q => !q.result).map(q => q.name);
     assert.deepEqual(parsed.inferences.filter(d => !d.logical).map(d => d.name), inline, file);
-    compareOperations(source,operations,inline,file);
-    host.bridge.startProofs();
-    check(source, host.checker, host.options);
-    const previous = host.bridge.proofs().resolutions.filter(([key]) => JSON.parse(key)[0] === 'compile_program');
-    host.bridge.resetProofs();
-    assert.equal(previous.length, batch.queries.length ? 1 : 0, file);
-    const expected = previous[0]?.[1];
-    const plans = list => list.map(q => [q.name,q.result?.plan,q.result?.parameters,q.result?.constants,q.result?.dependencies]);
-    assert.deepEqual(plans(batch.queries),plans(expected?.queries ?? []),file);
-    assert.deepEqual(plans(batch.variants),plans(expected?.variants ?? []),file);
+    const before = host.bridge.stats.requests;
+    const compiled = host.compile(source);
+    assert.equal(host.bridge.stats.requests-before,1,file);
+    assert.equal(compiled.format,'dari-js',file);
+    assert.equal(compiled.executable,artifact.executable,file);
+    const proofs = new Map([...batch.queries,...batch.variants].map(q=>[q.name,q.result]));
+    const plans = Object.fromEntries(Object.entries(artifact.manifest.plans).map(([id,ref])=>{
+      const {plan,parameters,constants,dependencies} = proofs.get(ref.batch);
+      return [id,{plan,parameters,constants,dependencies}];
+    }));
+    assert.deepEqual(compiled.manifest,{...artifact.manifest,plans},file);
     for (const q of batch.queries) if (q.result) {
       assert.ok(q.result.plan.sql, file);
       assert.deepEqual(q.result.evidence.columns, q.result.plan.columns, file);
@@ -317,18 +303,32 @@ for (const dialect of ['Sqlite','Uql']) {
 }
 const prove = source => request('dari.queries', {source,dialect:'Sqlite'});
 testDisplay(prove);
-const sequenceProgram = prove(`
+const sequenceSource = `
   data rate = 1 / 2;
   answer tree! { Answer [if let Some(p) = rate [[p ["值"], []], UseValue(ref = p)] else []] };
-`);
+`;
+const sequenceProgram = prove(sequenceSource);
 assert.deepEqual(sequenceProgram.issues,[]);
-const sequenceBranch = sequenceProgram.operations[1].operation.Tree[0].Element.children[0].Branch;
-assert.equal(sequenceBranch.pattern,'p');
-assert.deepEqual(sequenceBranch.test.path,['rate']);
-assert.deepEqual(sequenceBranch.yes.map(x=>x.Element.name),['p','UseValue']);
-assert.deepEqual(sequenceBranch.no,[]);
+const completeProgram = request('dari.compile',{source:sequenceSource,dialect:'Sqlite'});
+assert.deepEqual(Object.keys(completeProgram).sort(),['artifact','batch','issues','parsed']);
+assert.deepEqual(Object.keys(completeProgram.parsed).sort(),['contract_id','inferences']);
+assert.ok(Object.hasOwn(sequenceProgram,'hints'));
+assert.equal(sequenceProgram.parsed.text,sequenceSource);
+assert.equal(sequenceProgram.parsed.bindings.length,2);
+assert.equal(sequenceProgram.parsed.declarations.length,2);
+for (const analysis of [sequenceProgram,completeProgram]) {
+  assert.ok(!Object.hasOwn(analysis,'operations'));
+  assert.ok(Array.isArray(analysis.artifact.manifest.type_names));
+}
+assert.deepEqual(completeProgram.artifact,sequenceProgram.artifact);
+const nodes = sequenceProgram.artifact.manifest.nodes;
+const branchNode = Object.values(nodes).find(n=>n.kind==='match');
+assert.ok(nodes[branchNode.input].depends.includes('rate') || branchNode.input==='rate');
+assert.ok(nodes[branchNode.some.root].reads.includes('local.'+branchNode.some.bind));
+assert.deepEqual(nodes[branchNode.none.root].reads,[]);
+assert.match((await render(sequenceSource)).answerHtml,/值[\s\S]*(?:50%|0\.5)/);
 for (const src of ['data x = ;','data x = missing;',branch('Invalid []')]) {
-  assert.equal(prove(src).operations,null,src);
+  assert.equal(prove(src).artifact,null,src);
 }
 const diagnosticSource = `# 🧭 中文\r\n
 data root = round(True);
@@ -337,7 +337,7 @@ data downstream = dependent + 1;
 data unknown = not_a_function(1);
 answer tree! { Answer [UseValue(ref = downstream), if 1 [] else [Unknown []]] };`;
 const badProgram = prove(diagnosticSource);
-assert.equal(badProgram.operations,null);
+assert.equal(badProgram.artifact,null);
 const located = badProgram.issues;
 assert.deepEqual(located.map(i => [i.code,Buffer.from(diagnosticSource).subarray(i.start_byte,i.end_byte).toString()]), [
   ['declaration-type','round(True)'], ['unresolved-type','not_a_function(1)'], ['condition-type','1'], ['component-type','Unknown'],
@@ -349,7 +349,7 @@ assert.deepEqual(partialIssues.map(i=>[i.code,Buffer.from(partlyBound).subarray(
 ]);
 const attributes = branch('p ["设备🧭"], if False [Grid(cols = 9, extra = True) []] else [p(id = "a", id = "b") []]');
 const invalidAttrs = prove(attributes);
-assert.equal(invalidAttrs.operations,null);
+assert.equal(invalidAttrs.artifact,null);
 assert.deepEqual(invalidAttrs.issues.map(i=>[i.code,Buffer.from(attributes).subarray(i.start_byte,i.end_byte).toString()]),[
   ['component-type','9'],['component-type','extra'],['component-type','id'],
 ]);
@@ -423,7 +423,7 @@ assert.equal(prove('data x = ;').batch,null);
 assert.equal(prove('data x = missing;').batch,null);
 const independent=prove(`data bad = missing; data dependent = bad + 1;
  data another = round(True); answer tree! {Answer [UseValue(ref=dependent)]};`);
-assert.equal(independent.operations,null);
+assert.equal(independent.artifact,null);
 assert.deepEqual(independent.issues.map(i=>[i.asset,i.code]),[['bad','unknown-binding'],['another','declaration-type']]);
 const references=prove(`data bad = missing;
  data dependent = query! {from(ic::NETWORK_DEVICE as d) |> filter(d.name == bad) |> project({id:d.id})};
@@ -432,9 +432,9 @@ const references=prove(`data bad = missing;
  data other = query! {from(ic::NETWORK_DEVICE as d) |> filter(d.name == typo) |> project({id:d.id})};`);
 assert.deepEqual(references.issues.map(i=>[i.asset,i.code]),[
  ['bad','unknown-binding'],['shadow','unknown-model-member'],['other','unknown-external']]);
-assert.equal(references.operations,null);
+assert.equal(references.artifact,null);
 const recovered=prove('data ok=42; data x = ; data other = round(True);');
-assert.equal(recovered.operations,null);
+assert.equal(recovered.artifact,null);
 assert.deepEqual(recovered.issues.map(i=>i.code),['syntax','declaration-type']);
 assert.equal(recovered.parsed.inferences.find(d=>d.name==='ok').logical,'Int');
 const optional = `data row = query! {
@@ -503,3 +503,4 @@ for (const [spec,pattern] of [
   const source = `data names = table([{id:1,label:"a"}]); ${branch(`Table(data = names, spec = ${spec})`)}`;
   assert.match(treeErrors(source).join('\n'),pattern,spec);
 }
+} finally { await compiler.close(); }

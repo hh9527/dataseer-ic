@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {queryParameters} from '../vendors/dari/packages/dari-core/src/index.ts';
+import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 export async function testScalars(compiler){
  const answer='answer tree! {Answer []};';
  const cases=[
@@ -22,15 +22,14 @@ export async function testScalars(compiler){
   ['time_bucket(instant_from_epoch_millis(3601000),BucketUnit::Hour,TimeZone("UTC"))',3600000],
  ];
  const source='# 中文 🧭\n'+cases.map(([expr],i)=>`data v${i}=${expr};`).join('\n')+
-  'data record={v:GiB(1).convert!(Bytes)}; data rows=table([{v:MB(1000)==GB(1)}]); data noRows=is_empty(rows);'+answer;
+  'data record={v:GiB(1).convert!(Bytes)}; data rows=table([{v:MB(1000)==GB(1)}]); data noRows=is_empty(rows);'+
+  `answer tree! {Answer [${cases.map((_,i)=>`UseValue(ref=v${i})`).join(',')},UseValue(ref=record.v),UseValue(ref=noRows)]};`;
  const p=compiler.checkProgram(source);
- const evaluate=queryParameters(p,{},{});
- for(const [i,[expr,wanted]] of cases.entries()){
-  const [value]=await evaluate([{k:'ref',path:['v'+i]}]);
-  assert.equal(value,wanted,expr);
- }
- const [record,rows]=await evaluate([{k:'ref',path:['record']},{k:'ref',path:['rows']}]);
- assert.deepEqual(await evaluate([{k:'ref',path:['noRows']}]),[false]);
+ const {values}=await resolve(p,{}, {model:compiler.executor,contextContractId:p.contextContractId,
+  context:{epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'}});
+ for(const [i,[expr,wanted]] of cases.entries())assert.equal(values['v'+i],wanted,expr);
+ const {record,rows,noRows}=values;
+ assert.equal(noRows,false);
  assert.equal(record.v,1073741824);
  assert.equal(rows[0].v,true);
  for(const expr of [

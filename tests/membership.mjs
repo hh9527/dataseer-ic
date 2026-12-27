@@ -40,7 +40,7 @@ for(const dialect of ['Sqlite','Uql']){
       from_union!(ic::AbstractDevice + ic::IsManaged, ic::ALL_DEVICES as d)
       |> ${predicate} |> project({name:d.name}) |> order_by(asc($.name)) |> top(100)
     }; answer tree! {Answer [Table(data=page)]};`;
-    assert.equal(compiler.compile(source).bindings.get('page').result.maxRows, 100, predicate);
+    assert.equal(compiler.checkSummary(source).declarations.get('page').maxRows, 100, predicate);
   }
   const expected=await run(count(`${scan} |> filter(!${a})`+project));
   for(const v of variants)assert.equal(await run(count(v)),expected,v);

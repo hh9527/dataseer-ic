@@ -408,7 +408,7 @@ test-exam-service:
 
 # 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
 [positional-arguments]
-test-reference-sql port output pattern='.' model="vendors/lab-ontology/dist/ontology_ic.wasm":
+test-reference-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
 
 [positional-arguments]
@@ -416,12 +416,25 @@ test-frontend-execution port model='dist/dari_ic.wasm':
     node tests/frontend-execution.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
+test-optional-time-row port model='dist/dari_ic.wasm':
+    node tests/optional-time-row.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-dari-js port model='dist/dari_ic.wasm':
+    node tests/dari-js.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
-    node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3" frontend
+    node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
+
+# 逐题核对两次全卷执行的渲染、分页请求、绑定和有序行集。
+[positional-arguments]
+test-reference-pages before after:
+    node tests/reference-pages.mjs "$1" "$2"
 
 # 在 test-frontend-sql 全量输出目录核对模板与模拟内联长度。
 [positional-arguments]
-test-uql-length output expected_queries='650':
+test-uql-length output expected_queries='496':
     node tests/uql-length.test.mjs
     node tests/uql-length.mjs "$1" "$2"
 
@@ -472,8 +485,8 @@ build-composition:
 test-model-proof filter='surface_rows': telora
     vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/model_ic test "$1"
 
-test-frontend:
-    node tests/frontend.mjs dist/dari_ic.wasm
+test-frontend model='dist/dari_ic.wasm':
+    node tests/frontend.mjs {{quote(model)}}
 
 test-dari-types:
     npm --prefix vendors/dari run typecheck
@@ -481,8 +494,14 @@ test-dari-types:
 
 [positional-arguments]
 test-dari-workers port model='dist/dari_ic.wasm':
-    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/dari-runtime-test.ts
-    node tests/dari-workers.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/dari-runtime-test.ts {{quote(absolute_path(model))}}
+    node tests/dari-workers.mjs {{quote(absolute_path(model))}} {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+test-dari-delivery output bundle='vendors/dari/dist/dsh-plugin-dari-client/lib/client.js':
+    node tests/dari-delivery.mjs {{quote(output)}} {{quote(bundle)}}
+
+test-dari-client:
+    node vendors/dari/packages/dsh/dsh-plugin-dari-client/tests/client-test.mjs
 
 test-dari-hydration model='dist/dari_ic.wasm':
     node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
@@ -493,7 +512,7 @@ test-dari-core model='dist/dari_ic.wasm':
 test-dari-overview model='dist/dari_ic.wasm':
     node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}
 
-benchmark-frontend model='dist/dari_ic.wasm' mode='':
+benchmark-frontend model='dist/dari_ic.wasm' mode='compile':
     node tests/frontend-benchmark.mjs {{quote(model)}} {{quote(mode)}}
 
 [positional-arguments]

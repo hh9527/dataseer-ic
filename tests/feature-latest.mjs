@@ -245,7 +245,7 @@ async function observationCases(compiler,dialect) {
       assert.throws(()=>compiler.compile(bounded(two,`${rename} |> into_opt()`)),/optional-row-bound|至多返回一行/);
       assert.throws(()=>compiler.compile(bounded(one,`${rename} |> into_one()`)),/0\.\.=1|至多一行/);
     }
-    assert.equal(compiler.compile(bounded(two,'|> order_by(asc($.id)) |> top(5)')).bindings.get('result').result.maxRows,2);
+    assert.equal(compiler.checkSummary(bounded(two,'|> order_by(asc($.id)) |> top(5)')).declarations.get('result').maxRows,2);
     const pivot = after => `data trend=query! {${scan} |> filter(${two})
       |> group_by({stamp:k.ts,device:k.res_id})
       |> project({t:$.stamp,d:$.device,v:latest(k.cpu_usage)})

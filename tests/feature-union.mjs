@@ -3,9 +3,8 @@ import {readFileSync} from 'node:fs';
 import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 import {createIntegration, createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
-import {createBinder} from '../vendors/dari/packages/dari-model/src/telora-model.ts';
+import {createBinder,openModelSession} from '../vendors/dari/packages/dari-model/src/telora-model.ts';
 import {openSqlite} from '../vendors/dari/packages/dari-model/src/sqlite-executor.ts';
-import {openModel} from '../vendors/dari/tests/legacy-model.ts';
 
 const [model, database] = process.argv.slice(2);
 const abstractEndpoint = readFileSync(new URL('./dari-cases/D4-001/ok-union-abstract-endpoint.dari',import.meta.url),'utf8');
@@ -25,11 +24,13 @@ const alarms = steps => `data result=query! {
 }; answer tree! {Answer [UseValue(ref=result)]};`;
 for (const dialect of ['Sqlite','Uql']) {
   // Exercise the wire boundary independently of the surface planner.
-  const bridge = await openModel(model,dialect);
+  const {bridge,request} = await openModelSession(model,dialect);
+  const transform = intent => request('ontology/model',{method:'transform',
+    input:{intent,dialect,max_rows:bridge.contract.default_max_rows}});
   try {
     const output = name => ({kind:'output',name});
     const project = (name,value) => ({kind:'project',body:{kind:'record',fields:[{name,value}]}});
-    const cast = (member,after='x',side) => bridge.checkWire(JSON.stringify({
+    const cast = (member,after='x',side) => transform({
       source:{kind:'scan',nodes:[{id:'n',dataset:'ic::NETWORK_DEVICE'}],root:'n'},
       steps:[
         project('old',{kind:'member',node:'n',member}),
@@ -41,16 +42,16 @@ for (const dialect of ['Sqlite','Uql']) {
         project('out',output(after)),
         {kind:'count_distinct',body:{column:'out'}},
       ].map((s,i)=>({...s,id:`s${i}`})),
-    }));
+    });
     const id = {kind:'member',node:'n',member:'id'};
-    assert.throws(()=>bridge.checkWire(JSON.stringify({
+    assert.throws(()=>transform({
       source:{kind:'scan',nodes:[{id:'n',dataset:'ic::NETWORK_DEVICE'}],root:'n'},
       steps:[
         {id:'restrict',kind:'filter',body:{kind:'binary',op:'!=',left:id,right:id}},
         {id:'cast',kind:'cast_as',body:{target:'ic::AbstractDevice',lookup:true}},
         {...project('key',output('device_id')),id:'export'},
       ],
-    })),/total coverage by an unrestricted direct cast/);
+    }),/total coverage by an unrestricted direct cast/);
     assert.equal(cast('id').columns[0].name,'count');
     const equalSelf = name => ({kind:'binary',op:'==',left:output(name),right:output(name)});
     assert.equal(cast('id','x',equalSelf('old')).columns[0].name,'count');
@@ -62,9 +63,9 @@ for (const dialect of ['Sqlite','Uql']) {
     const record = fields => ({kind:'project',body:{kind:'record',fields:Object.entries(fields).map(([name,value])=>({name,value}))}});
     const connect = (from,to,relation,required=true) => ({kind:'connect',body:{from,to,
       relation:`ic::relations::${relation}`,...(required ? {required} : {allow_missing:true})}});
-    const check = (nodes,steps) => bridge.checkWire(JSON.stringify({
+    const check = (nodes,steps) => transform({
       source:{kind:'scan',root:nodes[0].id,nodes},steps:steps.map((s,i)=>({...s,id:`s${i}`})),
-    }));
+    });
     const lookup = ({required=true,key='id',both=false,explicit=false,computed=true,parent=false}={}) => {
       const nodes = [{id:'n',dataset:parent?'ic::NETWORK_DEVICE':'ic::NETWORK_SLOT'},{id:'p',dataset:'ic::NETWORK_DEVICE'}];
       const edge = parent ? connect('n','p','NETWORK_DEVICE_BELONGS_TO_PARENT_DEVICE',required)
@@ -137,13 +138,13 @@ for (const dialect of ['Sqlite','Uql']) {
     const inner = slots.replace('allow_none','deny_none');
     const totalRows = 'project({id:d.device_id}) |> count()';
     const uniqueRows = 'project({id:d.device_id}) |> count_distinct($.id)';
-    const keys = input => compiler.checkProgram(`data result=query! {
+    const keys = input => compiler.checkSummary(`data result=query! {
       ${input} |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(10)
-    }; answer tree! {Answer []};`).bindings.get('result').modelPlan.checked.key_columns;
+    }; answer tree! {Answer []};`).declarations.get('result').keyColumns;
     const allDevices = 'from_union!(ic::AbstractDevice,ic::ALL_DEVICES as d)';
     const twice = `union_all!(ic::AbstractDevice,[${network},${network}] as d)`;
     assert.deepEqual(keys(allDevices),['id']);
-    assert.equal(keys(twice),null);
+    assert.equal(keys(twice),undefined);
     const bag = await run(inner,totalRows);
     const unique = await run(inner,uniqueRows);
     assert.notEqual(bag,unique,`${dialect} fixture must contain repeated device keys`);

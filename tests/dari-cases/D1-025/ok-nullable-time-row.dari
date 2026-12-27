@@ -1,0 +1,16 @@
+# 采样时间必填，改用允许为空的告警到达时间，区分无记录与记录中的时间为空。
+data rows = query! {
+  from(ic::CURRENT_ALARM as a)
+  |> project({v:a.arrive_utc})
+  |> order_by(desc($.v))
+  |> top(1)
+};
+data row = rows |> into_opt();
+data stamp = map_opt(row,$.v);
+data fmt = {time_zone:TimeZone("UTC"),date_style:DateStyle::Time};
+answer tree! {
+  Answer [
+    if let Some(r) = row [p ["有记录"]] else [p ["无记录"]],
+    if let Some(t) = stamp [UseValue(ref=t,format=fmt)] else [p ["无时间"]]
+  ]
+};
