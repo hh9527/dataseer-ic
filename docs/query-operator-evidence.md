@@ -1,6 +1,6 @@
 # `query!` 算子与证明证据清单
 
-**复核结论**　`query!` 的 3 个来源和 20 个管道算子已有统一的默认效果分类。具体一步能保留哪些证据，取决于当前输入、绑定后的表达式和本步证明。行键、端点重放和有序观测各自传递，消费时分别检查。
+**复核结论**　`query!` 的 2 个来源和 21 个管道算子已有统一的默认效果分类。具体一步能保留哪些证据，取决于当前输入、绑定后的表达式和本步证明。行键、端点重放和有序观测各自传递，消费时分别检查。
 
 | 审查层次 | 当前结论 |
 |---|---|
@@ -81,15 +81,14 @@ R `ProjectedOp::Project` 将列的总体依赖与本步是否删行分开记录�
 4. **派生关系**由 T 递归取得子计划。连接、标签查找和联合先组合输入，普通后续步骤由 R `finish_projected_effects` 消费 `RelationInput::Rows` 或 `Groups`，T 再处理透视打包等结果。S `regular_group` 即使从模型节点起步，也会导出输入并用 `regroup` 进入此路径。双根分组和有序观测另走专门路径。
 5. **结果转换**由 T `prove_with_union_catalog` 与 `check_result` 处理。子计划不得内嵌结果转换。`into_scalar` 还要验证单列、非空 Int 和 `Count` 来源。行数界、可空声明、分支非空事实各有用途。
 
-## 三个来源
+## 两个来源
 
 | 来源 | 输入特征 | 新输出 | 失效或拒绝 | 实际生产和消费点 |
 |---|---|---|---|---|
 | `from` | 已发布数据集或联合，或已准备好的开放关系与参数 | 新扫描绑定节点实例，普通数据集得到端点粒度。引用已有结果时导入计划、重定位参数、绑定可见列 | 同数据集的不同实例不能互换。导入表不会重新获得原模型作用域。未完成分组、透视或视口不能作为普通续查输入 | S `scan_source`、`import_relation`、`lower_block` → T `check_plan_internal`、W `check_leaf` |
 | `from_union!` | 发布的 UnionSet、所选成员集、必需 Trait | 联合节点及成员约束，按分支提供公共列、身份域和能力 | 此入口拒绝可选 Trait。抽象节点不自动具有某个具体端点的粒度。分支重复或缺列不能假设消失 | S `union_source`、`scan_source` → U `lower_with_consumers`、`lower_scan_union`、`select_union_members` → P `union_summary` |
-| `union_all!` | 公共行目标、非空分支列表、必需或可选 Trait，各分支保留可对齐端点 | 分支 `cast_as` 后按需投影并保留重复行。合并行数和分支证据 | 已投影或命名分支需有完整、无歧义且已匹配的身份。挂起分组不能对齐。分支内唯一不推出全局唯一，跨分支需分离证据。排序失效 | S `aligned_union`、`aligned_projected`、`aligned_source`、`aligned_layout` → C `lower_cast`、`cast_result`、T `check_plan_internal` → P `UnionAll`、`FanoutUnion` |
 
-## 二十个管道算子
+## 二十一个管道算子
 
 表中“保留”均限于能通过当前列绑定、分支条件和对应消费点复核的证据。每一行的最后一列给出实际执行证明的位置，不能用 O 的分类代替这些检查。
 
@@ -115,6 +114,7 @@ R `ProjectedOp::Project` 将列的总体依赖与本步是否删行分开记录�
 | 18 | `fit_to_view` | 开放结果或透视，展示预算，可能有列排名与总数计划 | `viewport` 容器、显示上界、按需提供总数和概览 | 视口不能作完整表再连接或聚合。列排序只适用于透视，必须与已有排名一致 | S `fit_to_view` → R `ProjectedOp::Viewport`、T `check_plan_internal` → W `ViewportContract` |
 | 19 | `into_opt` | 开放表且可证明至多一行 | 可选记录，允许零行 | 无法证明上界时拒绝。不会隐式选第一行，也不消除记录内部的 Option | S `lower` → T `bind_result`、`check_result` → P `proves_single_row` |
 | 20 | `into_one` | 开放表且上下界证明恰好一行 | 必有的单条记录 | `0..1` 不够。过滤、偏移或可能为空的输入会丢失正下界。终结后不能继续关系管道 | S `lower` → T `check_result` → P `proves_single_row` |
+| 21 | `filter_in!` | 尚保留成员范围的联合扫描、成员或 Trait 别名和行谓词 | 只筛选命中域，保留域外行及已有身份和唯一性。重叠筛选条件取交集 | 不允许引入新成员或扩大行数。别名限谓词内部，后续连接需另验基数 | S `filter_in` → O `filter_effect` → U `lower_scan_union` |
 
 ## 嵌套算子及内部表达式
 
@@ -126,7 +126,7 @@ R `ProjectedOp::Project` 将列的总体依赖与本步是否删行分开记录�
 |---|---|---|---|---|
 | `as`、`node.member`、`$.column`、命名表列 | 实例作用域、可见列、当前行或组形态 | 绑定到确定的成员、组键或输出槽 | 不能用别名字符串代替身份。投影隐藏节点，存在性子作用域退出后不能继续使用其别名 | S `bind`、`reference`、`step_input`、`import_relation` → R `projected_atom` |
 | `node->role`、`$->role` | 端点身份、方向、角色、模型路径及可选性 | 关联边或存在性检查的输入 | 不是标量。多个路径不能任选一条，锚点不可见或粒度改变时可能拒绝 | S `navigate`、`connected_step` → O `bound_edge`、`edge_effect`，S `projected_connection` → T `resolve_scan_roles`、`bind_endpoint` |
-| 公共行、必需 Trait、可选 Trait、内部 `cast_as` | 发布的行对齐、变体、字段和身份映射 | 公共列、变体标记、`CastField` 来源或可选缺失值 | 必需能力约束分支。可选能力缺失不能推出有值。`from_union!` 和 `union_all!` 的可选 Trait 入口不同 | S `scan_source`、`aligned_union` → U `select_union_members`、C `cast_result` |
+| 公共行、必需 Trait、可选 Trait、内部 `cast_as` | 发布的行对齐、变体、字段和身份映射 | 公共列、变体标记、`CastField` 来源或可选缺失值 | 必需能力约束分支。可选能力缺失不能推出有值。`from_union!` 仅接受必需 Trait，可选能力属于内部对齐契约 | S `scan_source` → U `select_union_members`、C `cast_result` |
 | 字面量、外部标量、模型构造器、IPv4、枚举成员 | 声明的逻辑类型、存储、可空性和可取得的静态值 | 类型化参数、常量槽或 `mapped_comparison` | 同为字符串不代表同一业务类型。模型构造器检查底层字面量，IPv4 另校验规范格式。枚举比较有方向限制 | S `scalar_binding`、`external_parameter`、`expr`、`bind_scalar` → E `read_parameter`、R `projected_atom` |
 | 单位构造器、`convert!` | 数值、发布单位、源量纲和度量能力 | 带单位参数或转换表达式，可传递非空事实 | 转换可能舍入，不推导可逆等值、主体身份或新增可加性 | S `quantity_literal`、`conversion` → E `apply_operator`、R `check_projection`、F `presence` |
 | `in_range` | 可绑定的时刻表达式、非空外部 `TimeRange` | 起点含、终点不含的两个比较和对应参数 | 范围通过名字绑定。有成员来源时检查共同编码，派生时刻交给类型化行表达式检查。没有从范围谓词自动推导任意桶必定有值 | S `range_filter`、`timestamp_storage` → W `source_filter` 或 R `projected_filter_sql` |
@@ -180,20 +180,11 @@ R `ProjectedOp::Project` 将列的总体依赖与本步是否删行分开记录�
 
 “已消除”只针对原先指出的依赖。“仍影响证明”表示等价变形可能在绑定、计划生成或证明处被拒绝。“物理”表示只选择如何执行，缺少等价性证据时应保留原语义。下面的“执行”指用例比较了执行结果，“检查”指编译、诊断或计划断言。
 
-#### 1. `union_all!` 与 `cast_as`　身份选择、去重与回连
+#### 1. 联合成员、身份和内部对齐
 
-以下五项均以 [feature-union.mjs](../tests/feature-union.mjs) 的 SQLite 和 UQL 回归为依据。
+Dari 只从模型发布的集合选择成员。`from_union!` 约束成员和必需能力，`filter_in!` 对指定域中的行追加条件。重叠的父集与子集不能作为两个互斥成员。独立排名后拼接分支、对同一行重复计数都不能等价改写为集合筛选。旧 `union_all!` 调用在检查时报告 `union-all-removed`。
 
-- **核验 1 · 私有列与 `distinct()`**　跨查询 `exists` 后，S `open_rows` 保留各实例的私有身份键。联合分支未显式投影时，隐式去重先取对齐实例的完整身份，排除槽位键和匹配列。显式投影则按全部输出列去重。测试在未截断的输入上逐行比较排序后的设备键多重集。隐式去重与显式仅按设备键去重相等。显式保留槽位键后去重与原始多重集相等。存在同设备多槽位时，仅按设备键去重得到原始多重集的真子多重集。另见 [issue-240-fixes-test.ts](../vendors/dari/tests/issue-240-fixes-test.ts) 5c。
-- **核验 2 · 回连恰好一次**　U `covered_key` 要求同一已匹配实例的完整、非空、未改写身份。`aligned_lookup` 从同一数据集构造未过滤的单节点右侧，C `lower_cast` 排除可能删行的路径与前缀，导出只转发列。这保证每个左键至少命中一次。T `identity_join` 另验同键与右侧唯一性，保证至多一次。重复左行的总数和去重数与直接对齐一致，带过滤前缀的右侧回连被拒绝。
-- **核验 4 · 原始与投影端点选择**　S `alignment_identity` 从原始作用域或投影来源选取能对齐到目标的唯一已匹配实例。`aligned_filter` 按实例更新非空事实，改名、拆分投影和计算旁列可保留直接键。设备和父设备同时具备完整身份时，原始分支、双键投影及跨查询匹配后均报歧义。分别只保留其中一个键，与直接选该实例的计数一致。不会默认选根或最后一个成员。
-
-| 剩余结构依赖的性质 | 位置与判断 |
-|---|---|
-| 语义限制 | 多个候选实例没有唯一目标，或可选端点仍可能缺失时，不能自行选取或用内连接丢弃左行。显式丢键且无法恢复身份时拒绝。对齐后只能读取公共行的 `$.device_id`，原始 `$.id` 已离开作用域。 |
-| 证据不足 | U `covered_key` 依赖直接键来源，尚不能从一般等值或函数依赖重建身份。带路径或受限右侧缺少全覆盖证明。 |
-| 物理实现与优化 | C `lower_cast` 用 W `alignment_presence` 检查前缀。单个非配对图叶只做一次对齐，至多导出一个记录。后续步骤由派生层 R 检查。将图叶切开本身不会限制后续投影次数。回连仍不支持配对扫描或覆盖显式 `keep_keys`。 |
-| 已修复的误拒 | U `endpoint_cast` 按 `endpoint_complete` 和 `endpoint_matched` 选择唯一实例。W `bind_presence` 在引入连接时按方向传递匹配事实。非根设备保留完整键和计算旁列后回连，执行计数与直接转发一致。父子设备都有完整键时须明确选定实例，指定节点也不能补回丢失的键或匹配证据。 |
+内部计划仍可使用 `union_all`、`fanout_union_all` 和 `cast_as`。各分支内部唯一不能推出整体唯一，跨分支需要键域分离证据。`covered_key` 检查回连身份来自同一已匹配实例，`identity_join` 检查右侧匹配基数。详见 [联合回归](../tests/feature-union.mjs) 和 [内部协议回归](../tests/feature-proof.mjs)。
 
 [union_order_identity.telora](../vendors/lab-ontology/ontology/tests/union_order_identity.telora) 直接检查 `covered_key`。复合身份 `region` 与 `number` 同实例改名后通过，缺少 `number` 或从另一实例拼入 `number` 均拒绝。该测试独立于分组补键。
 
@@ -284,7 +275,6 @@ R `ProjectedOp::Project` 将列的总体依赖与本步是否删行分开记录�
 
 | 分类 | 位置 | 必要理由与边界 |
 |---|---|---|
-| 物理裁列 | S `aligned_layout`、`aligned_reads` | 仅在原联合来源未变且步骤全为过滤或投影时按引用裁列。跨关系边界保留完整行，避免丢掉其他输入依赖。裁列不证明身份 |
 | 物理内联 | S `keyed_pipeline`、`inline_union` | 无投影、无子来源、无步骤的单联合节点可内联。其他输入走 `related_step`，保留右表限制。是否内联不证明匹配基数，后备导航仍受第 3 项约束 |
 | 物理模板 | T `scan_projection`、`compose_tables`，W `prepare_time_projections` | 分离常量列，在当前作用域重建 CTE 与参数，按已绑定字段准备模型度量。W `bind_observations` 从已验证行计划提取观测表达式，有序归约还读取 `latest_stage` 的输入和排序槽 |
 | 方言实现 | R `uql_filter_sql`、`union_page_tiebreaker`，T `identity_join` | 根据空值和排序证据选择比较、分页与成员查询实现。生成的 SQL 不能反过来补出身份或唯一性 |

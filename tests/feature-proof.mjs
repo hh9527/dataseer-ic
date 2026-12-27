@@ -29,6 +29,15 @@ async function checkResultShapes(dialect) {
     const asc=name=>({direction:'Asc',value:{kind:'output',name}});
     const devices={source:{kind:'scan',root:'k',nodes:[{id:'k',dataset:'ic::NETWORK_DEVICE'}]},
       steps:[project({device:member('id'),label:member('name')})]};
+    // The wire still composes bags. Entity identity alone cannot prove row uniqueness.
+    const wireUnion=inputs=>prove({source:{kind:'union_all',inputs},steps:[
+      step('order_by',{terms:[asc('device')]}),step('take',{count:10}),
+    ]});
+    const single=wireUnion([devices]);
+    const repeated=wireUnion([devices,devices]);
+    assert.deepEqual(single.key_columns,['device']);
+    assert.equal(repeated.key_columns,null);
+    assert.deepEqual(repeated.result_evidence[0].entity,single.result_evidence[0].entity);
     const sorted=append(devices,step('order_by',{terms:[asc('label')]}));
     const probe=step('take',{count:1,check_tie:true,tie_break:[asc('device')]});
     for (const ranked of [append(sorted,probe),derived(sorted,probe)]) {

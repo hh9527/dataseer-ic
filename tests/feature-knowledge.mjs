@@ -107,6 +107,7 @@ for (const term of ['ALL_DEVICES', 'WithFan', '全量设备']) {
   if (term !== '全量设备') assert.ok(words.has(term), `vocab missing ${term}`);
   const hit = discover({entity: term});
   const receipt = renderConcepts({}, {data: {queries: [hit]}, contracts: {}}).map(b => b.text).join('\n');
+  assert.doesNotMatch(receipt, /union_all!|\+\s*\?[A-Za-z_]/, term);
   explains({symbol: term, text: receipt}, 'ic::ALL_DEVICES', 'ic::WithFan', 'ops::filter_in!');
 }
 for (const symbol of ['ic::ALL_DEVICES', 'ic::WithFan', 'ic::AbstractDevice::fans']) {
@@ -116,8 +117,9 @@ for (const symbol of ['ic::ALL_DEVICES', 'ic::WithFan', 'ic::AbstractDevice::fan
   const contracts = infoContracts(contractModel, datasets);
   item.facts.datasetSymbols = item.facts.datasets.map(id => contracts[id].dataset);
   const text = renderInfo({ids: [symbol]}, {data}).map(b => b.text).join('\n');
-  explains({symbol, text}, 'from_union!', 'filter_in!', '域内', '域外保留', '局部别名', '叠加', '独立关系', 'union_all!');
-  if (item.kind === 'UnionTrait') explains({symbol, text}, 'filter_in!(ic::WithFan as', 'fans');
+  explains({symbol, text}, 'from_union!', 'filter_in!', '域内', '域外保留', '局部别名', '叠加');
+  assert.doesNotMatch(text, /union_all!|\+\s*\?[A-Za-z_]/, symbol);
+  if (item.kind === 'UnionTrait') explains({symbol, text}, 'filter_in!(ic::WithFan as', '+ ic::WithFan', 'count(d.fans)');
   else explains({symbol, text}, 'ic::NETWORK_DEVICE', 'from_union!(ic::AbstractDevice, ic::ALL_DEVICES as d)');
 }
 console.log('UnionSet and Trait discovery and scoped filter guidance passed');
@@ -131,6 +133,13 @@ for (const term of ['ic::NETWORK_DEVICE as n', 'n.name', 'ic::WithFan as f', 'ex
 }
 for (const dialect of ['Sqlite', 'Uql']) {
   const compiler = await createIntegration({model, dialect, checkOnly: true});
-  try { compiler.compile(scoped); } finally { await compiler.close(); }
+  try {
+    compiler.compile(scoped);
+    compiler.compile(`data matches = query! {
+      from_union!(ic::AbstractDevice + ic::WithFan, ic::ALL_DEVICES as d)
+      |> project({n: count(d.fans)}) |> count()
+    };
+    answer tree! { Answer [UseValue(ref=matches)] };`);
+  } finally { await compiler.close(); }
   console.log(dialect, 'documented scoped union example passed');
 }

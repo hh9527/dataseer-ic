@@ -7,14 +7,13 @@ import {createBinder,openModelSession} from '../vendors/dari/packages/dari-model
 import {openSqlite} from '../vendors/dari/packages/dari-model/src/sqlite-executor.ts';
 
 const [model, database] = process.argv.slice(2);
-const abstractEndpoint = readFileSync(new URL('./dari-cases/D4-001/ok-union-abstract-endpoint.dari',import.meta.url),'utf8');
-const source = (branch, steps) => `data result=query! {
-  union_all!(ic::AbstractDevice,[${branch},from(ic::SERVER_DEVICE)] as d)
-  |> ${steps}
-}; answer tree! {Answer [UseValue(ref=result)]};`;
+const abstractEndpoint = readFileSync(new URL('./dari-cases/D4-001/error-union-abstract-endpoint.dari',import.meta.url),'utf8');
 const network = 'from(ic::NETWORK_DEVICE as n)';
-const ranked = `${network} |> top_per(n,asc(n.id),1)`;
-const peer = 'from(ic::NETWORK_SLOT as s) |> top_per({slot:s.id},asc(s.id),1) |> connect(deny_none(s->device) as n)';
+const members = list => `from_union!(ic::AbstractDevice,[${list}] as d)`;
+const pair = members('ic::NETWORK_DEVICE,ic::SERVER_DEVICE');
+const source = (steps,input=pair) => `data result=query! {
+  ${input} |> ${steps}
+}; answer tree! {Answer [UseValue(ref=result)]};`;
 const early = 'filter(d.name != "") |> project({v:case_when($.name == "X",1,0),id:d.device_id}) |> count_distinct($.id)';
 const staged = 'project({label:d.name,id:d.device_id}) |> filter($.label != "") |> project({v:case_when($.label == "X",1,0),id:$.id}) |> count_distinct($.id)';
 const alarms = steps => `data result=query! {
@@ -96,8 +95,19 @@ for (const dialect of ['Sqlite','Uql']) {
     assert.throws(()=>navigate({key:'name'}),/complete projected endpoint identity/);
     const reader = dialect === 'Uql' ? openUqlReferenceExecutor(database) : openSqlite(database);
     const bind = createBinder(dialect);
-    const count = async plan => Number((await reader.read(bind({checked:plan,constants:new Map(),parameterTypes:new Map()},[]))).rows[0].count);
+    const read = async plan => (await reader.read(bind({checked:plan,constants:new Map(),parameterTypes:new Map()},[]))).rows;
+    const count = async plan => Number((await read(plan))[0].count);
     try {
+      // Internal UNION ALL still preserves both contributions from identical inputs.
+      const devices = {source:{kind:'scan',root:'n',nodes:[{id:'n',dataset:'ic::NETWORK_DEVICE'}]},
+        steps:[{...project('device',id),id:'identity'}]};
+      const page = inputs => read(transform({source:{kind:'union_all',inputs},steps:[
+        {id:'order',kind:'order_by',body:{terms:[{direction:'Asc',value:output('device')}]}},
+        {id:'limit',kind:'take',body:{count:10}},
+      ]}));
+      const first = await page([devices]);
+      assert.equal(first.length,10);
+      assert.deepEqual(await page([devices,devices]),first.slice(0,5).flatMap(row=>[row,row]));
       const slots = await count(lookup({computed:false}));
       assert.ok(slots > 0);
       assert.equal(await count(lookup()),slots);
@@ -109,7 +119,7 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await reader.close(); }
   } finally { await bridge.close(); }
   const compiler = await createIntegration({model,dialect,checkOnly:true});
-  const run = (branch, steps) => execute(source(branch,steps));
+  const run = steps => execute(source(steps));
   async function execute(text,values=false) {
     const artifact = compiler.compile(text);
     const host = createExecution({model,database,dialect,
@@ -120,76 +130,15 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
-    for (const branch of [network, ranked, peer]) {
-      assert.equal(await run(branch,early),await run(branch,staged));
-    }
-    const filtered = `${network} |> filter(n.name != "")`;
-    const forwarded = `${filtered} |> project({key:n.id}) |> project({alias:$.key})`;
-    const expected = await run(filtered,early);
-    assert.equal(await run(forwarded,early),expected);
-    const external = `data selected=query! {${forwarded}};`;
-    for (const branch of ['selected','from(selected as s) |> project({next:s.alias})']) {
-      assert.equal(await execute(external + source(branch,early)),expected);
-    }
-    assert.throws(() => compiler.compile(source(`${network} |> project({id:n.name})`,early)),/complete identity/);
-    const maybePeer = 'from(ic::NETWORK_SLOT as s) |> connect(allow_none(s->device) as n) |> project({key:n.id})';
-    assert.throws(() => compiler.compile(source(maybePeer,early)),/matched endpoint/);
-    const slots = 'from(ic::NETWORK_SLOT as s) |> connect(allow_none(s->device) as n)';
-    const inner = slots.replace('allow_none','deny_none');
-    const totalRows = 'project({id:d.device_id}) |> count()';
-    const uniqueRows = 'project({id:d.device_id}) |> count_distinct($.id)';
+    assert.equal(await run(early),await run(staged));
     const keys = input => compiler.checkSummary(`data result=query! {
       ${input} |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(10)
     }; answer tree! {Answer []};`).declarations.get('result').keyColumns;
     const allDevices = 'from_union!(ic::AbstractDevice,ic::ALL_DEVICES as d)';
-    const twice = `union_all!(ic::AbstractDevice,[${network},${network}] as d)`;
     assert.deepEqual(keys(allDevices),['id']);
-    assert.equal(keys(twice),undefined);
-    const bag = await run(inner,totalRows);
-    const unique = await run(inner,uniqueRows);
-    assert.notEqual(bag,unique,`${dialect} fixture must contain repeated device keys`);
-    const computed = `${slots} |> project({key:n.id,side:case_when(s.id == s.id,1,0)})`;
-    for (const branch of [
-      `${inner} |> project({key:n.id})`,
-      `${slots} |> filter(is_some(n.id))`,
-      `${slots} |> filter(is_some(n.id)) |> project({key:n.id})`,
-      `${maybePeer} |> filter(is_some($.key)) |> project({renamed:$.key})`,
-      `${computed} |> filter(!is_none($.key)) |> project({renamed:$.key})`,
-    ]) {
-      assert.equal(await run(branch,totalRows),bag,`${dialect} ${branch}`);
-      assert.equal(await run(branch,uniqueRows),unique,`${dialect} ${branch}`);
-    }
-    assert.throws(()=>compiler.compile(source(`${computed} |> filter(is_some($.key) || $.side == 1)`,totalRows)),/matched endpoint/);
-    assert.throws(()=>compiler.compile(source(`${computed} |> filter(is_some($.key)) |> project({id:$.side})`,totalRows)),/complete identity/);
-    const parents = `${network} |> connect(deny_none(n->parent_device) as p)`;
-    assert.throws(()=>compiler.compile(source(parents,totalRows)),/ambiguous union endpoint identity/);
-    const both = `${parents} |> project({a:n.id,b:p.id})`;
-    assert.throws(()=>compiler.compile(source(both,totalRows)),/ambiguous union endpoint identity/);
-    for (const key of ['a','b']) {
-      assert.equal(await run(`${both} |> project({id:$.${key}})`,totalRows),await run(`${parents} |> project({id:${key === 'a' ? 'n' : 'p'}.id})`,totalRows));
-    }
-    // The semi-join preserves private identities, not just the membership key.
-    const ports = 'data ports=query! {from(ic::NETWORK_PORT) |> project({dev:$.parent_device_id})};';
-    const matched = branch => `${branch} |> filter(exists(n.id,ports.dev))`;
-    const memberCount = branch => execute(ports + source(branch,totalRows));
-    const devices = suffix => execute(ports + source(matched(inner) + suffix,
-      'filter(d.resource_domain == ic::ResourceDomain::NetworkDevice) |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(100)')
-      .replace('UseValue(ref=result)','Table(data=result)'),true);
-    const repeated = await devices('');
-    const explicitKeys = await devices(' |> project({k:n.id}) |> distinct()');
-    assert.ok(explicitKeys.length > 0 && repeated.length > explicitKeys.length && repeated.length < 100,
-      'expected repeated device keys without clipping');
-    assert.ok(repeated.every(row => row.id != null));
-    assert.deepEqual(await devices(' |> distinct()'),explicitKeys);
-    assert.deepEqual(await devices(' |> project({k:n.id,slot:s.id}) |> distinct()'),repeated);
-    for (const branch of [network,inner]) {
-      const explicit = `${matched(branch)} |> project({renamed:n.id})`;
-      assert.equal(await memberCount(matched(branch)),await memberCount(explicit));
-    }
-    assert.equal(await memberCount(`${matched(network)} |> distinct()`),
-      await memberCount(`${matched(network)} |> project({id:n.id}) |> distinct()`));
-    assert.throws(()=>compiler.compile(ports + source(`${matched(network)} |> project({id:n.name})`,totalRows)),/complete identity/);
-    assert.throws(()=>compiler.compile(ports + source(matched(parents),totalRows)),/ambiguous union endpoint identity/);
+    assert.deepEqual(keys(members('ic::PON_OLT,ic::PON_ONU')),['id']);
+    assert.throws(()=>keys(members('ic::PON_DEVICE,ic::PON_OLT')),/overlapping or unproven identity scopes/);
+    assert.throws(()=>keys(members('ic::NETWORK_DEVICE,ic::NETWORK_DEVICE')),/at most once/);
     const site = 'connect(deny_none(d->site) as s) |> project({id:s.id}) |> count()';
     const presentDevice = (test,tail) => alarms(`filter(${test}) |> ${tail}`).replace('deny_none(a->','allow_none(a->');
     const siteRows = await execute(alarms(site));
@@ -257,24 +206,26 @@ for (const dialect of ['Sqlite','Uql']) {
     const late = `${rankById} |> filter(d.name != "") |> project({label:d.name}) |> count_distinct($.label)`;
     const explicit = `project({device_id:d.device_id,name:d.name}) |> ${rankById}
       |> filter($.name != "") |> project({label:$.name}) |> count_distinct($.label)`;
-    assert.equal(await run(network,late),await run(network,explicit));
-    const missing = /unknown projected column|投影结果中没有该列/;
+    assert.equal(await run(late),await run(explicit));
+    const missing = /Attribute no_such_field has no mapping/;
     for (const prefix of ['',`${rankById} |> `]) {
-      assert.throws(() => compiler.compile(source(network,`${prefix}project({label:d.no_such_field}) |> count()`)),missing);
+      assert.throws(() => compiler.compile(source(`${prefix}project({label:d.no_such_field}) |> count()`)),missing);
     }
     // Projection closes the original namespace even when a new label happens
     // to use the name of another public field.
-    assert.equal(await run(network,'project({name:d.device_id}) |> count_distinct($.name)'),
-      await run(network,'count_distinct(d.device_id)'));
-    assert.throws(() => compiler.compile(source(network,'project({name:d.name}) |> count_distinct(d.device_id)')),
+    assert.equal(await run('project({name:d.device_id}) |> count_distinct($.name)'),
+      await run('count_distinct(d.device_id)'));
+    assert.throws(() => compiler.compile(source('project({name:d.name}) |> count_distinct(d.device_id)')),
       /unknown alias|expired alias|名称未绑定|投影后只能/);
     const manufacturer = 'project({maker:d.manufacturer}) |> count()';
-    compiler.compile(source(network,manufacturer));
-    // Manufacturer is an extra alignment attribute, absent on collaboration.
-    // Implementations outside the requested set cannot supply it.
-    const collab = 'from(ic::COLLABORATION_DEVICE)';
-    for (const branches of [collab,`${collab},${network}`,`${network},${collab}`]) {
-      assert.throws(() => compiler.compile(source(branches,manufacturer).replace(',from(ic::SERVER_DEVICE)','')),missing);
+    compiler.compile(source(manufacturer));
+    // Only a mixed scope has a manufacturer mapping. Its collaboration rows carry NULL.
+    const collab = 'ic::COLLABORATION_DEVICE';
+    assert.throws(()=>compiler.compile(source(manufacturer,members(collab))),/Attribute manufacturer has no mapping/);
+    const collabRows = await execute(source('count()',members(collab)),true);
+    assert.ok(collabRows > 0);
+    for (const list of [`${collab},ic::NETWORK_DEVICE`,`ic::NETWORK_DEVICE,${collab}`]) {
+      assert.equal(await execute(source('project({maker:d.manufacturer,domain:d.resource_domain}) |> filter($.domain == ic::ResourceDomain::Collaboration && is_none($.maker)) |> count()',members(list)),true),collabRows);
     }
     const grouped = (prefix,key,policy='deny_none') => `data result=query! {
       from(ic::CURRENT_ALARM as a) ${prefix}
@@ -326,11 +277,10 @@ for (const dialect of ['Sqlite','Uql']) {
     assert.throws(() => compiler.compile(grouped(twoAlarms,'kind:a.main_resource_domain,id:b.main_device_id')),invalid);
     assert.throws(() => compiler.compile(grouped(`${twoAlarms} |> project({x:a.main_resource_domain,y:b.main_device_id})`,
       'kind:$.x,id:$.y')),invalid);
-    assert.equal(await run(network,'count()'),await run(network,'project({id:$.device_id}) |> count()'));
-    assert.equal(await run(network,'project({v:case_when($.name == "X",1,0)}) |> count_distinct($.v)'),
-      await run(network,'project({n:d.name}) |> project({v:case_when($.n == "X",1,0)}) |> count_distinct($.v)'));
-    assert.throws(() => compiler.compile(source(peer.replace('deny_none','allow_none'),early)), /Union alignment requires a matched endpoint/);
-    assert.throws(() => compiler.compile(source(network,'project({label:d.name}) |> count_distinct($.name)')), /unknown projected column|投影结果中没有该列/);
+    assert.equal(await run('count()'),await run('project({id:$.device_id}) |> count()'));
+    assert.equal(await run('project({v:case_when($.name == "X",1,0)}) |> count_distinct($.v)'),
+      await run('project({n:d.name}) |> project({v:case_when($.n == "X",1,0)}) |> count_distinct($.v)'));
+    assert.throws(() => compiler.compile(source('project({label:d.name}) |> count_distinct($.name)')), /unknown projected column|投影结果中没有该列/);
     const device = 'd.resource_domain == ic::ResourceDomain::NetworkDevice';
     const alarm = 'a.alarm_name != ""';
     const total = 'project({alarm:a.alarm_name}) |> count()';
@@ -380,40 +330,31 @@ for (const dialect of ['Sqlite','Uql']) {
       assert.equal(count,await execute(classes(predicate,true)),`${dialect} ${predicate}`);
       if (predicate.includes('&&')) assert.equal(count,none);
     }
-    compiler.compile(abstractEndpoint);
-    // Keep the execution fixture independent of the rolling window in D4-001.
-    const alarmDevices = (relation,key) => `from(ic::CURRENT_ALARM as a)
-      |> connect(deny_none(a->${relation}) as d)
-      |> project({seq:a.alarm_sequence_number,dev:d.${key}})`;
-    const main = alarmDevices('main_device','device_id');
-    const related = alarmDevices('related_network_devices','id');
-    const aligned = `union_all!(ic::AbstractDevice,[${main},${related}] as d)`;
-    const size = input => `data result=query! {${input} |> count()}; answer tree! {Answer [UseValue(ref=result)]};`;
-    assert.throws(()=>compiler.compile(size(aligned.replace('deny_none','allow_none'))),/matched endpoint/);
-    assert.throws(()=>compiler.compile(size(aligned.replace('dev:d.device_id','dev:d.name'))),/complete identity/);
-    const leftCount = await execute(size(main),true);
-    const rightCount = await execute(size(related),true);
-    assert.ok(leftCount > 0 && rightCount > 0);
-    assert.equal(await execute(size(aligned),true),leftCount + rightCount);
-    const frequencies = (input,key='$.dev') => execute(`data result=query! {
-      ${input} |> group_by({dev:${key}}) |> project({dev:$.dev,n:count()})
-      |> order_by(desc($.n),asc($.dev)) |> top(100)
-    }; answer tree! {Answer [Table(data=result)]};`,true);
-    // Only compare keys seen on all three pages. Missing keys may be clipped.
-    const left = await frequencies(main);
-    const right = await frequencies(related);
-    const union = await frequencies(aligned,'d.device_id');
-    let shared = 0;
-    for (const {dev,n} of union) {
-      const a = left.find(row=>row.dev === dev);
-      const b = right.find(row=>row.dev === dev);
-      if (!a || !b) continue;
-      assert.equal(n,a.n + b.n,`${dialect} ${dev}`);
-      if (a.n > 1 && b.n > 1) shared++;
+    // The retired surface operator must fail at the entry, including when its
+    // branches were independently valid ranked, navigated or named relations.
+    const removed = text => assert.throws(()=>compiler.compile(text),error=>{
+      assert.deepEqual(error.diagnostics?.map(d=>d.code),['union-all-removed'],error.message);
+      return true;
+    });
+    removed(abstractEndpoint);
+    const twice = `union_all!(ic::AbstractDevice,[${network},${network}] as d)`;
+    removed(source('count()',twice));
+    const selectedSource = `${network} |> filter(n.name != "") |> project({key:n.id}) |> project({alias:$.key})`;
+    const legacy = branch => source(early,`union_all!(ic::AbstractDevice,[${branch},from(ic::SERVER_DEVICE)] as d)`);
+    for (const branch of [network, `${network} |> top_per(n,asc(n.id),1)`,selectedSource,
+      'from(ic::NETWORK_SLOT as s) |> top_per({slot:s.id},asc(s.id),1) |> connect(deny_none(s->device) as n)']) {
+      removed(legacy(branch));
     }
-    assert.ok(shared > 0,'expected repeated devices shared by both alarm branches');
-
+    const prefix = `data selected=query! {${selectedSource} |> order_by(asc($.alias)) |> top(10)};`;
+    // A retired consumer must not turn an intermediate table into an unbounded result.
+    const intermediate = `data selected=query! {${selectedSource}};`;
+    removed(intermediate + legacy('selected'));
+    removed(intermediate + source('union_all!(ic::AbstractDevice,[selected,selected]) |> count()',network));
+    for (const branch of ['selected','from(selected as s) |> project({next:s.alias})']) {
+      removed(prefix + legacy(branch));
+    }
     // Compare scoped filters with independent scans of the affected members.
+    const size = input => source('count()',input);
     const countRows = input => execute(size(input),true);
     const onNetwork = predicate => ` |> filter_in!(ic::NETWORK_DEVICE as n, ${predicate})`;
     const named = allDevices + onNetwork('n.name != ""');
@@ -448,10 +389,6 @@ for (const dialect of ['Sqlite','Uql']) {
       assert.throws(() => compiler.compile(size(`${allDevices} |> ${selection}${roots}`)),
         /filter_in! requires a bound union source/, `${dialect}: filter_in! after ${selection}`);
     }
-    // An aligned bag exposes the common row, not private member fields.
-    assert.equal(await countRows(twice),2 * networkCount);
-    assert.throws(()=>compiler.compile(size(twice + roots)),/filter_in! requires a bound union source/);
-
     const withFan = 'from_union!(ic::AbstractDevice + ic::WithFan,ic::ALL_DEVICES as d)';
     const fanDomainCount = await countRows(withFan);
     const havingFans = await countRows(`${withFan} |> filter(exists(d->fans))`);
@@ -459,8 +396,18 @@ for (const dialect of ['Sqlite','Uql']) {
     const onFan = predicate => ` |> filter_in!(ic::WithFan as f, ${predicate})`;
     const fans = onFan('exists(f->fans)');
     assert.equal(await countRows(allDevices + fans),deviceCount - fanDomainCount + havingFans);
+    assert.deepEqual(keys(allDevices + fans),['id']);
+    assert.deepEqual(keys(narrowed + fans),['id']);
+    const expanded = `${allDevices}${fans} |> connect(deny_none(d->main_alarms) as a)`;
+    assert.equal(keys(expanded),undefined);
+    const distinctDevices = input => execute(source('project({id:d.device_id}) |> count_distinct($.id)',input),true);
+    assert.equal(await distinctDevices(allDevices + fans),await countRows(allDevices + fans));
+    const distinctExpanded = await distinctDevices(expanded);
+    assert.ok(distinctExpanded > 0 && await countRows(expanded) > distinctExpanded,
+      `${dialect} expected multiple alarms per device after expansion`);
     const noFans = onFan('!exists(f->fans)');
     for (const filters of [fans + noFans,noFans + fans]) {
+      assert.deepEqual(keys(allDevices + filters),['id']);
       assert.equal(await countRows(allDevices + filters),deviceCount - fanDomainCount);
     }
     // Reuse the alias with different thresholds so a shared witness slot is observable.

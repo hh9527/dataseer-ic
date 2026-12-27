@@ -1,4 +1,4 @@
-# 抽象主设备与关联网络设备对齐后，union_all 应保留重复行，同一设备每次出现都计数。
+# 两条独立告警路径可能重复命中设备，不能改写成互斥成员集合。旧入口应诊断 union-all-removed。
 data ctx = context! { now: Context::Now };
 data window = rolling_range(ctx.now, days(7));
 data result = query! {
