@@ -434,7 +434,7 @@ test-reference-pages before after:
 
 # 在 test-frontend-sql 全量输出目录核对模板与模拟内联长度。
 [positional-arguments]
-test-uql-length output expected_queries='496':
+test-uql-length output expected_queries='498':
     node tests/uql-length.test.mjs
     node tests/uql-length.mjs "$1" "$2"
 
