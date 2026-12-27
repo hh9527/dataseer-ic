@@ -1,0 +1,11 @@
+# 应指出结果集不能充当导航对端，提示去掉别名，改用两列匹配 exists(d.id,selected.id)。
+data selected = query! {
+  from(ic::NETWORK_DEVICE as a) |> project({id:a.id})
+};
+
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(selected as peer,peer.id == d.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

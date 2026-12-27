@@ -1,0 +1,15 @@
+# 旧字段 cpu_usage_latest 应报错。每台设备的最新值用 latest(k.cpu_usage)。
+data stats = query! {
+  from(ic::NETWORK_DEVICE_KPI as k)
+  |> connect(deny_none(k->device) as d)
+  |> group_by(d)
+  |> project({id:d.id, name:d.name, v:max(k.cpu_usage_latest)})
+};
+
+data first_rows = query! {
+  from(stats) |> order_by(asc($.id)) |> top(5)
+};
+data last_rows = query! {
+  from(stats) |> order_by(desc($.id)) |> top(5)
+};
+answer tree! { Answer [Table(data=first_rows), Table(data=last_rows)] };

@@ -1,0 +1,11 @@
+# 应拒绝将结果集与比较谓词传给 exists，提示改用两列匹配 exists(d.id,selected.id)。
+data selected = query! {
+  from(ic::NETWORK_DEVICE as a) |> project({id:a.id})
+};
+
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(selected,selected.id == d.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

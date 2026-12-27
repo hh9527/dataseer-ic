@@ -29,6 +29,52 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const connectedGroup = (key, value='u.util', before='') => `
+      data peer=query! {from(ic::NETWORK_INTERFACE_KPI as k)
+        |> connect(deny_none(k->port) as p) |> group_by(p)
+        |> project({id:p.id,util:avg(k.inbound_bandwidth_utilization)})};
+      data rows=query! {from(ic::NETWORK_PORT as p)
+        |> connect(deny_none(p->device) as d) |> project({device:d.id,port:p.id})
+        |> connect(deny_none(peer) as u) ${before}
+        |> group_by({${key}:$.device}) |> project({id:$.${key},util:avg(${value})})
+        |> order_by(asc($.id)) |> top(5)};
+      answer tree! {Answer [Table(data=rows)]};`;
+    const dir102 = mkdtempSync(join(tmpdir(),'connected-group-'));
+    try {
+      const path = join(dir102,'ports.sqlite');
+      const db = new DatabaseSync(path);
+      try {
+        db.exec(`CREATE TABLE EntNetworkElementView(id TEXT);
+          CREATE TABLE EnterpriseNetworkLTP(id TEXT,refParentNE TEXT);
+          CREATE TABLE NetworkDeviceInterfaceKPI(resId TEXT,tenantId TEXT,ts TEXT,ifInBandRate REAL);
+          INSERT INTO EntNetworkElementView VALUES ('deviceA'),('deviceB');
+          INSERT INTO EnterpriseNetworkLTP VALUES ('p1','deviceA'),('p2','deviceA'),('p3','deviceB');
+          INSERT INTO NetworkDeviceInterfaceKPI VALUES ('p1','t','2026-01-01',10),
+            ('p2','t','2026-01-01',30),('p3','t','2026-01-01',60);`);
+      } finally { db.close(); }
+      const expected = await run(connectedGroup('device'),path);
+      assert.match(expected,/deviceA \| 20%/);
+      assert.match(expected,/deviceB \| 60%/);
+      for (const key of ['id','util','port']) {
+        assert.equal(await run(connectedGroup(key),path),expected,key);
+      }
+      const rename = '|> project({device:$.device,derived:u.util})';
+      assert.equal(await run(connectedGroup('id','$.derived',rename),path),expected);
+      const dropped = connectedGroup('id','$.id').replace('project({device:d.id,port:p.id})',
+        'project({id:p.id,device:d.id}) |> project({device:$.device,port:$.id})');
+      for (const [source,code,reason] of [
+        [dropped,'connect-column-scope','左侧没有投影列 id'],
+        [connectedGroup('device','u.missing'),'connect-column-scope','u 没有投影列 missing'],
+        [connectedGroup('id','u.device'),'connect-column-scope','u 没有投影列 device'],
+        [connectedGroup('id','$.id'),'connect-column-scope','左侧没有投影列 id'],
+        [connectedGroup('util','$.util'),'connect-column-scope','左侧没有投影列 util'],
+        [connectedGroup('id','other.util'),'connect-alias-scope','没有别名 other'],
+        [connectedGroup('id','u.util',rename),'unknown-binding','名称未绑定'],
+      ]) {
+        assert.throws(() => compiler.compile(source), e =>
+          e.diagnostics?.some(d => d.code === code && d.reason?.includes(reason)));
+      }
+    } finally { rmSync(dir102,{recursive:true,force:true}); }
     const ranked = `data best=query! {from(ic::NETWORK_DEVICE as d) |> project({id:d.id,name:d.name})
       |> order_by(asc($.name)) |> top(1,asc($.id)) |> into_opt()};
       answer tree! {Answer [if let Some(r) = best [if best.has_boundary_tie [p ["tie"]] else []] else []]};`;

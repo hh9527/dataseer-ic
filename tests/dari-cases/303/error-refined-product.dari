@@ -1,0 +1,9 @@
+# 改名、排空和交换操作数均不改变度量，仍应拒绝乘法。
+data rows = query! {
+  from(ic::NETWORK_ONLINE_KPI as k)
+  |> project({rate:k.online_rate, samples:k.online_rate_effective_count})
+  |> filter(is_some($.rate)) |> filter(is_some($.samples))
+  |> project({weighted:$.samples * $.rate})
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=rows)] };

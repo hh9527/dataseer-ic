@@ -1,0 +1,7 @@
+# 裸 $ 不能代指字段值。应定位到 hit 中的 $，提示显式引用字段，改用 filter(starts_with(d.name,"test"))。
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(d.name,starts_with($,"test")))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

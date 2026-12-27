@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -28,6 +28,81 @@ for (const dialect of ['Sqlite','Uql']) {
     } finally { await host.close(); }
   }
   try {
+    const fixtureSource = id => readFileSync(new URL(`./dari-cases/${id}.dari`, import.meta.url), 'utf8');
+    function issueAt(source, asset, code, expression) {
+      const {issues} = bridge.frontend(source, true);
+      assert.equal(issues.length, 1, JSON.stringify(issues));
+      const [issue] = issues;
+      assert.equal(issue.asset, asset);
+      assert.equal(issue.code, code);
+      assert.equal(Buffer.from(source).subarray(issue.start_byte, issue.end_byte).toString(), expression);
+      return issue;
+    }
+    const ports = fixtureSource('094/error-both-members-two-consumers');
+    const nav = issueAt(ports, 'per_port', 'group-key-navigation', '$.port.device.name');
+    assert.match(nav.suggestion, /connect.*p->device/);
+    compiler.compile(ports.replace('device:$.port.device.name,', ''));
+    compiler.compile(ports.replace('|> group_by', '|> connect(deny_none(p->device) as peer) |> group_by')
+      .replaceAll('$.port.device.name', 'peer.name'));
+    const renamed = ports.replace('{port:p}', '{endpoint:p}').replaceAll('$.port.', '$.endpoint.');
+    issueAt(renamed, 'per_port', 'group-key-navigation', '$.endpoint.device.name');
+    issueAt(fixtureSource('095/error-legacy-latest'), 'stats', 'unknown-model-member', 'k.cpu_usage_latest');
+    for (const [id, outer, inner] of [['avg','avg','avg'], ['latest','max','latest']]) {
+      const source = fixtureSource(`095/error-nested-${id}`);
+      const operand = `${inner}(k.cpu_usage)`;
+      const expression = `${outer}(${operand})`;
+      const nested = issueAt(source, 'stats', 'measure-double-aggregate', expression);
+      assert.match(nested.suggestion, /project.*group_by/);
+      compiler.compile(source.replace(expression, operand));
+      compiler.compile(`data stats=query! {from(ic::NETWORK_DEVICE_KPI as k)
+        |> connect(deny_none(k->device) as d) |> group_by(d) |> project({id:d.id,v:${operand}})};
+        data summary=query! {from(stats) |> group_by({}) |> project({v:${outer}($.v)}) |> into_one()};
+        answer tree! {Answer [UseValue(ref=summary.v)]};`);
+    }
+    for (const expression of ['max(case_when(count() > 0, 1, 0))','sum(avg(s.capacity) + s.capacity)']) {
+      issueAt(query(expression), 'result', 'measure-double-aggregate', expression);
+    }
+    const projected = '|> project({x:s.capacity})';
+    for (const expression of ['avg(avg($.x))', 'max(convert!(avg($.x), TB))', 'sum($.x + avg($.x))']) {
+      issueAt(query(expression, projected), 'result', 'measure-double-aggregate', expression);
+    }
+    compiler.compile(query('max(convert!($.x, TB))', projected));
+    compiler.compile(query('max($.m)', projected, '|> project({m:avg($.x)}) |> group_by({})'));
+    const clock = 'data ctx=context! {now:Context::Now}; data window=rolling_range(ctx.now,hours(24));';
+    for (const expression of [
+      'count_distinct(fixed_bucket(max(k.ts),window.start,hours(1),24))',
+      'count_distinct(time_bucket(max(k.ts),BucketUnit::Hour))',
+      'count_if(in_range(max(k.ts),window))',
+      'count_if(deny_none(avg(k.cpu_usage) > k.cpu_usage))',
+    ]) {
+      const source = `${clock} data result=query! {from(ic::NETWORK_DEVICE_KPI as k)
+        |> group_by({}) |> project({v:${expression}}) |> into_one()};
+        answer tree! {Answer [UseValue(ref=result.v)]};`;
+      issueAt(source, 'result', 'measure-double-aggregate', expression);
+    }
+    const product = fixtureSource('303/error-percent-times-count');
+    const refined = fixtureSource('303/error-refined-product');
+    for (const [source, expression] of [
+      [product, 'k.online_rate * k.online_rate_effective_count'],
+      [refined, '$.samples * $.rate'],
+      [refined.replace('  |> filter(is_some($.rate)) |> filter(is_some($.samples))', ''), '$.samples * $.rate'],
+      [product.replace('|> project', '|> filter(is_some(k.online_rate)) |> filter(is_some(k.online_rate_effective_count)) |> project'),
+        'k.online_rate * k.online_rate_effective_count'],
+    ]) {
+      const issue = issueAt(source, 'rows', 'arithmetic-dimension-mismatch', expression);
+      assert.match(issue.reason, /量纲/);
+      assert.match(issue.suggestion, /等权.*avg.*分子.*分母.*ratio/);
+    }
+    for (const [expression, code] of [['$.rate + $.rate','arithmetic-capability'],
+      ['$.samples + 1','arithmetic-unit-mismatch'], ['$.samples + $.rate','arithmetic-metric-mismatch']]) {
+      issueAt(refined.replace('$.samples * $.rate', expression), 'rows', code, expression);
+    }
+    const countScale = issueAt(refined.replace('$.samples * $.rate', '$.samples * 2'),
+      'rows', 'arithmetic-capability', '$.samples * 2');
+    assert.doesNotMatch(countScale.suggestion, /avg/);
+    const aggregate = 'avg(k.online_rate * k.online_rate_effective_count)';
+    issueAt(product.replace('|> project({weighted:k.online_rate * k.online_rate_effective_count})',
+      `|> group_by({}) |> project({weighted:${aggregate}})`), 'rows', 'arithmetic-dimension-mismatch', aggregate);
     // Disjoint NULL masks distinguish a restriction on x from a restriction
     // on the whole sum. The row (10,NULL) must remain in the selected rows.
     const dir = mkdtempSync(join(tmpdir(), 'projection-guards-'));
@@ -37,9 +112,18 @@ for (const dialect of ['Sqlite','Uql']) {
       try {
         fixture.exec(`CREATE TABLE HuaweiStorageDevice(totalStoragePoolCapacity REAL, unUsedCapacity REAL);
           INSERT INTO HuaweiStorageDevice VALUES (10,NULL),(NULL,9),(30,5),(90,5),(NULL,NULL);
+          CREATE TABLE DeviceOnlineKPI(onlineRate REAL,onlineRateEffcnt INTEGER);
+          INSERT INTO DeviceOnlineKPI VALUES (80,3),(90,NULL),(NULL,5);
           CREATE TABLE NetworkDeviceKPI(resId TEXT,ts TEXT,cpuUsage REAL);
           INSERT INTO NetworkDeviceKPI VALUES ('a','2026-01-01T00:00:00Z',90),('b','2026-01-01T00:00:00Z',10)`);
       } finally { fixture.close(); }
+      const nullable = fixtureSource('303/ok-nullable-add');
+      const refinedAdd = fixtureSource('303/ok-refined-add');
+      assert.equal(await run(nullable,db),'*1*');
+      assert.equal(await run(refinedAdd,db),'*0*');
+      assert.equal(await run(refinedAdd.replace('is_none($.total)','is_some($.total)'),db),'*2*');
+      assert.equal(await run(refinedAdd.replace('|> filter(is_some($.samples))',''),db),'*1*');
+      assert.equal(await run(nullable.replace('|> project', '|> filter(is_some(k.online_rate_effective_count)) |> project'),db),'*0*');
       const rows = steps => `data result=query! {from(ic::STORAGE_DEVICE as s)
         |> project({x:s.capacity,y:s.free_space}) ${steps} |> count()
       }; answer tree! {Answer [UseValue(ref=result)]};`;

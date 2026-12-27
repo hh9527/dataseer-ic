@@ -1,0 +1,8 @@
+# 已知查询缺少该列，应列出可用投影列，不应建议交换参数。
+data targets = query! { from(ic::NETWORK_DEVICE as t) |> project({id:t.id}) };
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(targets.missing,d.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

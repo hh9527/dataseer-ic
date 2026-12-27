@@ -1,0 +1,7 @@
+# 应定位拼错的 targtes.id，提示核对外部查询名和投影键。
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(d.id,targtes.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

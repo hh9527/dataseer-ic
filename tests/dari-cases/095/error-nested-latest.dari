@@ -1,0 +1,15 @@
+# 已有 group_by 时，应指出 max(latest(...)) 在同一层嵌套聚合，提示先按设备取最新值，再在下游求最大值。
+data stats = query! {
+  from(ic::NETWORK_DEVICE_KPI as k)
+  |> connect(deny_none(k->device) as d)
+  |> group_by(d)
+  |> project({id:d.id, name:d.name, v:max(latest(k.cpu_usage))})
+};
+
+data first_rows = query! {
+  from(stats) |> order_by(asc($.id)) |> top(5)
+};
+data last_rows = query! {
+  from(stats) |> order_by(desc($.id)) |> top(5)
+};
+answer tree! { Answer [Table(data=first_rows), Table(data=last_rows)] };

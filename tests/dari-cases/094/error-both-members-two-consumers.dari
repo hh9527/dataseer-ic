@@ -1,0 +1,14 @@
+# $.port.name 合法。两个下游共用 per_port 时，应仅在定义处对 $.port.device.name 报错一次，提示先用 connect 关联设备。
+data per_port = query! {
+  from(ic::NETWORK_PORT as p)
+  |> group_by({port:p})
+  |> project({id:p.id, label:$.port.name, device:$.port.device.name, n:count()})
+};
+
+data first_rows = query! {
+  from(per_port) |> order_by(asc($.id)) |> top(5)
+};
+data last_rows = query! {
+  from(per_port) |> order_by(desc($.id)) |> top(5)
+};
+answer tree! { Answer [Table(data=first_rows), Table(data=last_rows)] };

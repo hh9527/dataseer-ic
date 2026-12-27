@@ -1,0 +1,11 @@
+# 按列匹配时应指出 exists 多传了结果集参数，提示删去首个参数，改用 exists(d.id,selected.id)。
+data selected = query! {
+  from(ic::NETWORK_DEVICE as a) |> project({id:a.id})
+};
+
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> filter(exists(selected,d.id,selected.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

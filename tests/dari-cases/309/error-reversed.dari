@@ -1,0 +1,9 @@
+# 应指出投影列应放在前面，改用 exists($.id,targets.id)。
+data targets = query! { from(ic::NETWORK_DEVICE as t) |> project({id:t.id}) };
+data hit = query! {
+  from(ic::NETWORK_DEVICE as d)
+  |> project({id:d.id})
+  |> filter(exists(targets.id,$.id))
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=hit)] };

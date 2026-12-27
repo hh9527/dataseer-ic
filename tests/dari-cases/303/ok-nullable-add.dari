@@ -1,0 +1,7 @@
+# 同度量相加传播空值，缺测行应保留并可筛出。
+data rows = query! {
+  from(ic::NETWORK_ONLINE_KPI as k)
+  |> project({total:k.online_rate_effective_count + k.online_rate_effective_count})
+  |> filter(is_none($.total)) |> count()
+};
+answer tree! { Answer [UseValue(ref=rows)] };

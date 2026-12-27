@@ -1,0 +1,7 @@
+# 比例乘计数会改变量纲。诊断应定位乘法，并区分等权均值与总体比率。
+data rows = query! {
+  from(ic::NETWORK_ONLINE_KPI as k)
+  |> project({weighted:k.online_rate * k.online_rate_effective_count})
+  |> count()
+};
+answer tree! { Answer [UseValue(ref=rows)] };
