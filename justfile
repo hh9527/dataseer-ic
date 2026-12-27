@@ -419,6 +419,12 @@ test-frontend-execution port model='dist/dari_ic.wasm':
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3" frontend
 
+# 在 test-frontend-sql 全量输出目录核对模板与模拟内联长度。
+[positional-arguments]
+test-uql-length output expected_queries='650':
+    node tests/uql-length.test.mjs
+    node tests/uql-length.mjs "$1" "$2"
+
 [positional-arguments]
 test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$5" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$4" external "$3"
@@ -518,7 +524,7 @@ test-operator-contract: telora
 test-feature-operators port model='dist/dari_ic.wasm': test-operator-contract
     #!/usr/bin/env bash
     set -euo pipefail
-    for suite in latest union group count pivot evidence link exists proof selection composition; do
+    for suite in latest union group count pivot evidence link exists proof selection composition normalization; do
         node "tests/feature-$suite.mjs" "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
     done
 

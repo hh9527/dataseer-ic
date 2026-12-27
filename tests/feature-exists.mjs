@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
+import { createIntegration, createExecution } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-executor.ts';
 import { TeloraWasmGc } from '../vendors/dari/packages/dari-model/src/telora-wasm-gc.mjs';
 
 const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
@@ -101,3 +107,46 @@ for (const dialect of ['Sqlite', 'Uql']) {
   }
   console.log(dialect,'exists diagnostics and legal forms passed');
 }
+
+// A missing physical column makes an accidental read observable even when
+// the SQL optimizer could otherwise discard an unused SELECT expression.
+const model = process.argv[2];
+const dir = mkdtempSync(join(tmpdir(),'membership-'));
+const database = join(dir,'rows.sqlite');
+const scan = 'from_union!(ic::AbstractDevice, [ic::NETWORK_DEVICE,ic::SERVER_DEVICE] as d)';
+try {
+  const db = new DatabaseSync(database);
+  try {
+    db.exec(`CREATE TABLE EntNetworkElementView(id TEXT PRIMARY KEY,name TEXT);
+      CREATE TABLE PhysicalServerView(id TEXT PRIMARY KEY,name TEXT);
+      INSERT INTO EntNetworkElementView VALUES ('a','skip'),('b','keep');
+      INSERT INTO PhysicalServerView VALUES ('c','keep'),('d','last');`);
+  } finally { db.close(); }
+  for (const dialect of ['Sqlite','Uql']) {
+    const compiler = await createIntegration({model,dialect,checkOnly:true});
+    try {
+      for (const [right,key,matched] of [
+        ['filter(d.name == "keep") |> project({key:d.device_id,unused:d.manufacturer})','device_id',['b','c']],
+        ['project({key:d.device_id,label:d.name}) |> filter($.label == "keep")','device_id',['b','c']],
+        ['project({key:d.device_id}) |> order_by(desc($.key)) |> top(1)','device_id',['d']],
+        ['group_by({label:d.name}) |> project({key:$.label,n:count()}) |> filter($.n > 1)','name',['b','c']],
+      ]) {
+        for (const anti of [false,true]) {
+          const text = `data pool=query! {${scan} |> ${right}};
+            data rows=query! {${scan} |> filter(${anti?'!':''}exists(d.${key},pool.key))
+              |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(10)};
+            answer tree! {Answer [Table(data=rows)]};`;
+          const artifact = compiler.compile(text);
+          const host = createExecution({model,database,dialect,
+            uql:dialect === 'Uql' ? openUqlReferenceExecutor(database) : undefined},artifact,text);
+          try {
+            const result = await resolve(host.program,{}, {model:host.executor,contextContractId:artifact.contextContractId});
+            const expected = ['a','b','c','d'].filter(id => matched.includes(id) !== anti);
+            assert.deepEqual(result.values.rows.map(row => row.id),expected,`${dialect} ${text}`);
+          } finally { await host.close(); }
+        }
+      }
+      console.log(dialect,'membership projection and right-side row restrictions passed');
+    } finally { await compiler.close(); }
+  }
+} finally { rmSync(dir,{recursive:true,force:true}); }
