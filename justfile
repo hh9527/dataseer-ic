@@ -524,7 +524,7 @@ test-operator-contract: telora
 test-feature-operators port model='dist/dari_ic.wasm': test-operator-contract
     #!/usr/bin/env bash
     set -euo pipefail
-    for suite in latest union group count pivot evidence link exists proof selection composition normalization; do
+    for suite in latest union group count pivot evidence link exists proof selection composition normalization knowledge alarm-power; do
         node "tests/feature-$suite.mjs" "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
     done
 
