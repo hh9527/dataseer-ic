@@ -4,11 +4,11 @@ data window = rolling_range(ctx.now, days(7));
 data result = query! {
   union_all!(ic::AbstractDevice, [
     from(ic::CURRENT_ALARM as a)
-    |> filter(in_range(a.occur_utc, window))
+    |> filter(in_range(a.occurred_at, window))
     |> connect(deny_none(a->main_device) as d)
     |> project({seq: a.alarm_sequence_number, dev: d.device_id}),
     from(ic::CURRENT_ALARM as a)
-    |> filter(in_range(a.occur_utc, window))
+    |> filter(in_range(a.occurred_at, window))
     |> connect(deny_none(a->related_network_devices) as d)
     |> project({seq: a.alarm_sequence_number, dev: d.id})
   ])

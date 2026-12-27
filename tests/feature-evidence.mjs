@@ -31,7 +31,7 @@ for (const dialect of ['Sqlite', 'Uql']) {
     assert.equal(await run(`${group} |> ${project('a.severity')}`), expected);
     assert.equal(await run(`${group} |> project({k:$.level,total:count()})
       |> order_by(desc($.total)) |> project({severity:$.k,n:$.total})`), expected);
-    for (const value of ['max(a.occur_utc)', 'count() + 1']) {
+    for (const value of ['max(a.occurred_at)', 'count() + 1']) {
       assert.throws(() => compiler.compile(query(`${group} |> ${project('$.level',value)}`)), /include_empty/);
     }
     for (const count of ['count_if(a.cleared == ic::AlarmCleared::Uncleared)', 'count_distinct(a.severity)']) {

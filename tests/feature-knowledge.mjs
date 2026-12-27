@@ -110,17 +110,34 @@ for (const term of ['ALL_DEVICES', 'WithFan', '全量设备']) {
   assert.doesNotMatch(receipt, /union_all!|\+\s*\?[A-Za-z_]/, term);
   explains({symbol: term, text: receipt}, 'ic::ALL_DEVICES', 'ic::WithFan', 'ops::filter_in!');
 }
-for (const symbol of ['ic::ALL_DEVICES', 'ic::WithFan', 'ic::AbstractDevice::fans']) {
-  const data = readPoints(graph, {ids: [symbol]});
+await import('../vendors/dari/packages/dsh/dsh-plugin-dari/scripts/markdown-loader.mjs');
+const {guidedTools} = await import('../vendors/dari/packages/dsh/dsh-plugin-dari/src/guided-tools.ts');
+const infoTool = guidedTools([], {
+  ensureWorkspace: () => ({settings:{domain:'ic'}}), ensureIndex: async () => index,
+}, new Map()).find(t => t.name === 'dari_kg_info');
+const selectedByTrait = new Map();
+for (const symbol of ['ic::ALL_DEVICES', 'ic::WithFan', 'ic::AbstractDevice::fans', 'ic::IsManaged']) {
+  const {data} = await infoTool.execute({ids:[symbol]}, {});
   const [item] = data.items;
-  const datasets = readPoints(graph, {ids: item.facts.datasets}).items;
-  const contracts = infoContracts(contractModel, datasets);
-  item.facts.datasetSymbols = item.facts.datasets.map(id => contracts[id].dataset);
+  if (item.kind === 'UnionSet') {
+    for (const trait of item.facts.traits) selectedByTrait.set(trait.symbol, trait.datasetSymbols);
+  }
   const text = renderInfo({ids: [symbol]}, {data}).map(b => b.text).join('\n');
   explains({symbol, text}, 'from_union!', 'filter_in!', '域内', '域外保留', '局部别名', '叠加');
   assert.doesNotMatch(text, /union_all!|\+\s*\?[A-Za-z_]/, symbol);
-  if (item.kind === 'UnionTrait') explains({symbol, text}, 'filter_in!(ic::WithFan as', '+ ic::WithFan', 'count(d.fans)');
-  else explains({symbol, text}, 'ic::NETWORK_DEVICE', 'from_union!(ic::AbstractDevice, ic::ALL_DEVICES as d)');
+  if (symbol === 'ic::IsManaged') {
+    explains({symbol, text}, 'ic::PON_OLT', 'ic::PON_ONU');
+    assert.deepEqual(new Set(item.facts.datasetSymbols), new Set(selectedByTrait.get(symbol)));
+  } else if (item.kind === 'UnionTrait') explains({symbol, text}, 'filter_in!(ic::WithFan as', '+ ic::WithFan', 'count(d.fans)');
+  else {
+    explains({symbol, text}, 'ic::NETWORK_DEVICE', 'from_union!(ic::AbstractDevice, ic::ALL_DEVICES as d)');
+    const managed = text.split('\n').find(line => line.startsWith('`+ ic::IsManaged`'));
+    assert.match(managed, /`ic::PON_OLT`/);
+    assert.match(managed, /`ic::PON_ONU`/);
+    assert.doesNotMatch(managed, /datasets\/|`ic::PON_DEVICE`/);
+    assert.ok(item.facts.datasetSymbols.includes('ic::PON_DEVICE'));
+    assert.ok(!item.facts.datasetSymbols.includes('ic::PON_OLT'));
+  }
 }
 console.log('UnionSet and Trait discovery and scoped filter guidance passed');
 
@@ -135,6 +152,15 @@ for (const dialect of ['Sqlite', 'Uql']) {
   const compiler = await createIntegration({model, dialect, checkOnly: true});
   try {
     compiler.compile(scoped);
+    for (const trait of ['ic::IsManaged', 'ic::WithFan']) {
+      const plan = scope => compiler.compile(`data matches = query! {
+        from_union!(ic::AbstractDevice + ${trait}, ${scope} as d) |> count()
+      }; answer tree! { Answer [UseValue(ref=matches)] };`).manifest.plans.matches.plan;
+      const named = plan('ic::ALL_DEVICES');
+      const explicit = plan(`[${selectedByTrait.get(trait).join(', ')}]`);
+      for (const key of ['prefix', 'sql', 'bindings']) assert.deepEqual(explicit[key], named[key], `${dialect} ${trait} ${key}`);
+      if (trait === 'ic::IsManaged') assert.throws(() => plan('[ic::PON_DEVICE]'), /No member|没有成员/);
+    }
     compiler.compile(`data matches = query! {
       from_union!(ic::AbstractDevice + ic::WithFan, ic::ALL_DEVICES as d)
       |> project({n: count(d.fans)}) |> count()
@@ -142,4 +168,55 @@ for (const dialect of ['Sqlite', 'Uql']) {
     answer tree! { Answer [UseValue(ref=matches)] };`);
   } finally { await compiler.close(); }
   console.log(dialect, 'documented scoped union example passed');
+}
+
+// D4-001. Read a dataset card in isolation, without fetching the field or relation first.
+{
+  const receipt = data => renderInfo({}, {data}).map(block => block.text).join('\n');
+  function datasetCard(symbol) {
+    const dataset = Object.values(contractModel.datasets).find(d => d.symbol === symbol);
+    assert.ok(dataset, symbol);
+    const data = readPoints(graph, {ids: ['datasets/' + dataset.id]});
+    const [item] = data.items;
+    item.dari = infoContracts(contractModel, [item])[item.id];
+    return receipt(data);
+  }
+  const alarm = datasetCard('ic::CURRENT_ALARM');
+  const dimensions = alarm.split('### 分组维度')[1].split('### ')[0];
+  assert.match(dimensions, /`time_dimension occurred_at`.*告警发生时间/);
+  assert.doesNotMatch(alarm, /\boccur_utc\b/);
+  assert.match(dimensions, /`dimension cleared`.*`Option\(ic::AlarmCleared\)`.*Cleared\(已清除\).*Uncleared\(未清除\)/);
+  assert.match(dimensions, /`dimension acknowledged`.*Option\(ic::CurrentAlarmAcknowledged\).*Unconfirmed\(未确认\)/);
+  assert.match(dimensions, /`dimension original_resource_category \(dim: reported_resource_domain\)`.*`Option\(String\)`/);
+  assert.match(dimensions, /`dimension event_type`.*ic::CurrentAlarmEventType.*\d+ 个取值.*info/);
+  const attributes = alarm.split('#### attributes')[1];
+  assert.match(attributes, /`cleared: Option\(ic::AlarmCleared\)`/);
+  assert.match(attributes, /`main_resource_domain: Option\(ic::ResourceDomain\)`/);
+  assert.match(attributes, /`reported_resource_domain: Option\(ic::ResourceDomain\)`/);
+  for (const text of ['Uncleared(未清除)', 'NetworkDevice(网络设备)', '`node->main_device_sites`',
+    'ic::relations::ALARM_MAIN_DEVICE_SITE', 'ic::relations::DEVICE_HAS_MAIN_ALARM']) {
+    assert.equal(alarm.split(text).length - 1, 1, text);
+  }
+  assert.match(alarm, /`node->main_device` → `ic::ALL_DEVICES`.*反向.*零或一行.*不扩行.*协作设备按序列号/);
+  assert.match(alarm, /`node->main_device_sites` → `ic::SITE`.*每个匹配展开一行/);
+  assert.match(alarm, /filter\(exists.*不展开.*count\(\).*结果行/);
+  const network = datasetCard('ic::NETWORK_DEVICE');
+  assert.match(network, /`node->parent_device`.*正向.*零或一行/);
+  assert.match(network, /`node->child_devices`.*反向.*零个或多个.*每个匹配展开一行/);
+
+  const union = readPoints(graph, {ids: ['ic::ALL_DEVICES']});
+  const relation = union.items[0].facts.relations.find(r => r.fromRole === 'main_alarms');
+  assert.ok(relation);
+  assert.match(receipt(union), /`d->main_alarms`.*零个或多个.*每个匹配展开一行/);
+  const edge = readPoints(graph, {ids: [relation.symbol]});
+  assert.match(receipt(edge), /`connect\(deny_none\(peer->main_device\) as d\)`.*零或一行.*不扩行/);
+  // A reverse bound cannot determine the forward one. A symbol is not a navigation role.
+  const missing = structuredClone(edge);
+  const partial = missing.items[0].facts.relations[0];
+  delete partial.cardinality.to;
+  delete partial.toRole;
+  assert.doesNotMatch(receipt(missing), /peer->|每个匹配展开一行|不扩行/);
+  delete partial.fromRole;
+  assert.doesNotMatch(receipt(missing), /d->|connect\(/);
+  console.log('Dataset enum, navigation direction and match grain passed');
 }

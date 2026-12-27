@@ -135,6 +135,41 @@ for (const dialect of ['Sqlite','Uql']) {
       ${input} |> project({id:d.device_id}) |> order_by(asc($.id)) |> top(10)
     }; answer tree! {Answer []};`).declarations.get('result').keyColumns;
     const allDevices = 'from_union!(ic::AbstractDevice,ic::ALL_DEVICES as d)';
+    const size = input => source('count()',input);
+    const countRows = input => execute(size(input),true);
+    const deviceCount = await countRows(allDevices);
+    // D4-001: count rows even if no output column is requested from the join.
+    // Independent semi-joins count each matched alarm or device just once.
+    const current = 'from(ic::CURRENT_ALARM as a)';
+    const alarmCount = await countRows(current);
+    const matchedAlarms = await countRows(`${current} |> filter(exists(a->main_device))`);
+    const matchedDevices = await countRows(`${allDevices} |> filter(exists(d->main_alarms))`);
+    assert.ok(matchedDevices > 0 && matchedDevices < deviceCount && matchedDevices < matchedAlarms
+      && matchedAlarms < alarmCount,`${dialect} fixture needs repeated and unmatched rows`);
+    async function checkJoinedCount(input,expected) {
+      const projected = await countRows(`${input} |> project({id:d.device_id})`);
+      assert.equal(projected,expected,`${dialect} projected ${input}`);
+      assert.equal(await countRows(input),projected,`${dialect} direct ${input}`);
+      // A global aggregate emits one row even on empty input. A constant has
+      // one distinct value only when the joined population is nonempty.
+      const grouped = `data result=query! {
+        ${input} |> group_by({}) |> project({n:count()})
+      }; answer tree! {Answer [Table(data=result)]};`;
+      assert.deepEqual(await execute(grouped,true),[{n:expected}],`${dialect} global ${input}`);
+      assert.equal(await countRows(`${input} |> project({x:1})`),expected,`${dialect} constant ${input}`);
+      assert.equal(await execute(source('count_distinct(1)',input),true),expected ? 1 : 0,
+        `${dialect} distinct constant ${input}`);
+    }
+    for (const policy of ['deny_none','allow_none']) {
+      const optional = policy === 'allow_none';
+      const forward = `connect(${policy}(a->main_device) as d)`;
+      await checkJoinedCount(`${current} |> ${forward}`,optional ? alarmCount : matchedAlarms);
+      await checkJoinedCount(`${current} |> filter(a.alarm_sequence_number != a.alarm_sequence_number) |> ${forward}`,0);
+      // Each alarm contributes a row. Only a left join adds one row per unmatched device.
+      const backward = `connect(${policy}(d->main_alarms) as a)`;
+      await checkJoinedCount(`${allDevices} |> ${backward}`,matchedAlarms + (optional ? deviceCount - matchedDevices : 0));
+      await checkJoinedCount(`${allDevices} |> filter(d.device_id != d.device_id) |> ${backward}`,0);
+    }
     assert.deepEqual(keys(allDevices),['id']);
     assert.deepEqual(keys(members('ic::PON_OLT,ic::PON_ONU')),['id']);
     assert.throws(()=>keys(members('ic::PON_DEVICE,ic::PON_OLT')),/overlapping or unproven identity scopes/);
@@ -354,12 +389,9 @@ for (const dialect of ['Sqlite','Uql']) {
       removed(prefix + legacy(branch));
     }
     // Compare scoped filters with independent scans of the affected members.
-    const size = input => source('count()',input);
-    const countRows = input => execute(size(input),true);
     const onNetwork = predicate => ` |> filter_in!(ic::NETWORK_DEVICE as n, ${predicate})`;
     const named = allDevices + onNetwork('n.name != ""');
     const networkCount = await countRows(network);
-    const deviceCount = await countRows(allDevices);
     const outside = deviceCount - networkCount;
     assert.ok(networkCount > 0 && outside > 0);
     assert.equal(await countRows(named),outside + await countRows(`${network} |> filter(n.name != "")`));
