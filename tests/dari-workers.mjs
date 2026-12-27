@@ -25,20 +25,25 @@ try {
   await assert.rejects(request(compiler,{method:'prepare',source:'answer tree! { Nope [] };'}),/Unknown component/);
   const source=readFileSync('exam/questions/D1/D1-004.dari','utf8');
   const artifact=await request(compiler,{method:'prepare',source,context});
-  assert.ok(artifact.bindings instanceof Map);
+  assert.equal(artifact.format,'dari-js');
+  assert.ok(artifact.manifest.nodes.answer && artifact.executable.length);
   for(const key of ['host','model','resolutions','context','executor'])assert.ok(!(key in artifact),key);
   await compiler.terminate();
   const run={method:'resolve',model,database,source,artifact,context,contextContractId:'dari-context/v2',interactiveAnswer:true};
-  for(const patch of [{source:source+' '},{dialect:'Uql'},{hostContractId:'other'},{modelContractId:'other'},{modelImplementationId:'other'},{contextContractId:'other'}]){
-    await assert.rejects(request(executor,{...run,artifact:{...artifact,...patch}}),/execution contracts/);
+  for(const patch of [{sourceDigest:'other'},{dialect:'Uql'},{hostContractId:'other'},{modelContractId:'other'},{modelImplementationId:'other'},{contextContractId:'other'}]){
+    await assert.rejects(request(executor,{...run,artifact:{...artifact,...patch}}),/execution contracts|integrity mismatch/);
   }
   const result=await request(executor,run);
   assert.ok(result.answerHtml.length);
   const widget=result.answerWidgets.find(w=>w.interactive==='viewport');
   assert.ok(widget);
-  const page=await request(executor,{...run,method:'viewport',widgetId:widget.widgetId,offset:0,windowSize:5});
+  const viewport={method:'viewport',deliveryId:result.deliveryId,instanceId:widget.instanceId,revision:1,offset:0,windowSize:5};
+  const page=await request(executor,viewport);
   assert.equal(page.widgetId,widget.widgetId);
   assert.ok(page.fetched<=5);
+  await assert.rejects(request(executor,viewport),/Stale viewport revision/);
+  await request(executor,{method:'release',deliveryId:result.deliveryId});
+  await assert.rejects(request(executor,{...viewport,revision:2}),/Delivery expired/);
   console.log('Worker artifact loaded after compiler shutdown. Answer, viewport and contract checks passed.');
 } finally {
   await Promise.all([compiler.terminate(),executor.terminate()]);
