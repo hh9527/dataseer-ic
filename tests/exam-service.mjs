@@ -99,7 +99,8 @@ try {
   await assert.rejects(cli('create', 's'));
   await assert.rejects(cli('enqueue', 's', 'D2-014', '../invalid'));
   assert.equal((await cli('enqueue', 's', '_OPENING', 'D2-014')).queued, 2);
-  await cli('decide', '{"items":{"s":{"kind":"Follow"}}}');
+  await assert.rejects(cli('decide', '{"items":{"s":{"kind":"Follow"}}}'), {stdout: /decides/});
+  await cli('decide', '{"decides":{"s":{"kind":"Follow"}}}');
   const waiting = cli('wait', '4');
   await sleep(250);
   await cli('advance', 's');

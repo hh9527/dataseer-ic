@@ -49,11 +49,11 @@ function task(name) {
 function decision(command, args) {
   const [name, id, value] = args;
   if (command === 'wait' && args.length <= 1) return {timeout: Number(name ?? 60)};
-  if (command === 'advance' && args.length) return {items: Object.fromEntries(args.map(key => [key, {kind: 'Advance'}]))};
-  if (command === 'answer' && args.length === 3) return {items: {[name]: {
+  if (command === 'advance' && args.length) return {decides: Object.fromEntries(args.map(key => [key, {kind: 'Advance'}]))};
+  if (command === 'answer' && args.length === 3) return {decides: {[name]: {
     kind: 'AnswerClarificationRequest', items: [{item_id: id, answers: JSON.parse(value)}],
   }}};
-  if (command === 'approve' && args.length === 3) return {items: {[name]: {kind: 'Approve', item_id: id, decision: value}}};
+  if (command === 'approve' && args.length === 3) return {decides: {[name]: {kind: 'Approve', item_id: id, decision: value}}};
   if (command === 'decide' && args.length === 1) return JSON.parse(name);
   throw Error('命令或参数错误，参见 help');
 }
@@ -114,17 +114,17 @@ async function execute({command, args}, signal) {
 
   const spec = decision(command, args);
   if (!spec || typeof spec !== 'object' || Array.isArray(spec) ||
-      Object.keys(spec).some(key => !['items', 'timeout'].includes(key))) throw Error('decide 接受 items 和 timeout');
-  const {items = {}, timeout = 0} = spec;
+      Object.keys(spec).some(key => !['decides', 'timeout'].includes(key))) throw Error('decide 接受 decides 和 timeout');
+  const {decides = {}, timeout = 0} = spec;
   if (!Number.isFinite(timeout) || timeout < 0 || timeout > 300) throw Error('timeout 须在 0 至 300 秒之间');
-  if (!items || Array.isArray(items) || typeof items !== 'object') throw Error('items 须为以会话名为键的对象');
-  for (const item of Object.values(items)) {
+  if (!decides || Array.isArray(decides) || typeof decides !== 'object') throw Error('decides 须为以会话名为键的对象');
+  for (const item of Object.values(decides)) {
     if (item?.kind === 'Approve' && (!item.item_id || !['Allow', 'Reject'].includes(item.decision))) {
       throw Error('审批需要待办 ID 和 Allow 或 Reject');
     }
   }
-  const submit = () => runDecisions({items, timeout: 0, request, wait: () => ({})});
-  const result = Object.keys(items).length ? await serialize(async () => {
+  const submit = () => runDecisions({decides, timeout: 0, request, wait: () => ({})});
+  const result = Object.keys(decides).length ? await serialize(async () => {
     signal.throwIfAborted();
     const receipt = await submit();
     checkpoint();

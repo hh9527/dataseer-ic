@@ -59,8 +59,13 @@ deploy deploy_port model="" data="":
     fi
     [[ "$DOMAIN" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "deploy: 无效的领域名 $DOMAIN" >&2; exit 1; }
     if [[ -z "$MODEL" ]]; then
-      just build-model "$DOMAIN"
-      MODEL="$PWD/vendors/lab-ontology/dist/ontology_$DOMAIN.wasm"
+      if [[ "$DOMAIN" == ic ]]; then
+        just build-composition
+        MODEL="$PWD/dist/dari_ic.wasm"
+      else
+        just build-model "$DOMAIN"
+        MODEL="$PWD/vendors/lab-ontology/dist/ontology_$DOMAIN.wasm"
+      fi
     fi
     [[ -f "$MODEL" ]] || { printf 'deploy: 找不到模型 %s，请先运行 just build-model\n' "$MODEL" >&2; exit 1; }
     if [[ -z "$DATAFILE" ]]; then
@@ -326,8 +331,8 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
 
-test-composition:
-    node vendors/dari/tests/v4-integration.ts vendors/lab-ontology/dist/ontology_ic.wasm
+test-composition model="dist/dari_ic.wasm":
+    node vendors/dari/tests/v4-integration.ts {{quote(model)}}
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
 test-install:
@@ -403,5 +408,121 @@ test-exam-service:
 
 # 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
 [positional-arguments]
-test-reference-sql port output pattern='.':
-    node tests/reference-sql.mjs vendors/lab-ontology/dist/ontology_ic.wasm {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
+test-reference-sql port output pattern='.' model="vendors/lab-ontology/dist/ontology_ic.wasm":
+    node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
+
+[positional-arguments]
+test-frontend-execution port model='dist/dari_ic.wasm':
+    node tests/frontend-execution.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
+    node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3" frontend
+
+[positional-arguments]
+test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm':
+    node tests/reference-sql.mjs "$5" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$4" external "$3"
+
+# Compile the grammar separately. Only the generated tables and CST views ship.
+[positional-arguments]
+generate-dari-syntax output: telora
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p dist
+    stage=$(mktemp -d dist/.grammar-XXXXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    cp -R vendors/dari/grammar "$stage/dari_grammar"
+    echo '{"version":1,"members":["dari_grammar"],"runtime":{"requestFuel":100000,"memoryLimit":256}}' > "$stage/telora-config.json"
+    compiler=vendors/telora/target/release/telora
+    "$compiler" -C "$stage" lock
+    echo '{"method":"grammar","input":null}' | "$compiler" -C "$stage/dari_grammar" run @src/lib > "$stage/bindings.json"
+    node -e 'const fs=require("node:fs"); const source=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); fs.writeFileSync(process.argv[2],source)' "$stage/bindings.json" "$1"
+
+# 隔离编译组合服务，不覆盖当前部署或独立模型。
+build-composition:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p dist
+    stage=$(mktemp -d dist/.composition-XXXXXXXX)
+    trap 'rm -rf "$stage"' EXIT
+    for crate in ontology_meta ontology model_ic; do
+      cp -R "vendors/lab-ontology/$crate" "$stage/$crate"
+    done
+    cp -R vendors/dari/telora "$stage/dari"
+    just generate-dari-syntax "$stage/dari/src/syntax.telora"
+    cp -R composition "$stage/dari_ic"
+    node -e 'const {runtime}=require("./vendors/lab-ontology/telora-config.json"); console.log(JSON.stringify({version:1,members:["ontology_meta","ontology","model_ic","dari","dari_ic"],runtime}))' > "$stage/telora-config.json"
+    vendors/telora/target/release/telora -C "$stage" lock
+    vendors/telora/target/release/telora -C "$stage/dari_ic" build dari_ic -o "$stage/dari_ic.wasm"
+    if [[ -f "$stage/model_ic/domain-defaults.md" ]]; then
+      mkdir -p dist/dari_ic
+      mv "$stage/model_ic/domain-defaults.md" dist/dari_ic/domain-defaults.md
+    else
+      rm -f dist/dari_ic/domain-defaults.md
+    fi
+    mv "$stage/dari_ic.wasm" dist/dari_ic.wasm
+
+[positional-arguments]
+test-model-proof filter='surface_rows': telora
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/model_ic test "$1"
+
+test-frontend:
+    node tests/frontend.mjs dist/dari_ic.wasm
+
+test-dari-types:
+    npm --prefix vendors/dari run typecheck
+    pnpm --dir vendors/dari/packages/dsh/dsh-plugin-dari run typecheck
+
+[positional-arguments]
+test-dari-workers port model='dist/dari_ic.wasm':
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/dari-runtime-test.ts
+    node tests/dari-workers.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+test-dari-hydration model='dist/dari_ic.wasm':
+    node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
+
+test-dari-core model='dist/dari_ic.wasm':
+    npm --prefix vendors/dari test -- {{quote(absolute_path(model))}}
+
+test-dari-overview model='dist/dari_ic.wasm':
+    node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}
+
+benchmark-frontend model='dist/dari_ic.wasm' mode='':
+    node tests/frontend-benchmark.mjs {{quote(model)}} {{quote(mode)}}
+
+[positional-arguments]
+test-deployed-compiler port:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir={{quote(exam_deploy_root)}}/"$1"/dsh
+    node tests/dari-workers.mjs "$dir/ontology_ic.wasm" "$dir/db.sqlite" "$dir/packages/dsh-plugin-dari/lib/index.mjs"
+
+[positional-arguments]
+test-membership port model='dist/dari_ic.wasm':
+    node tests/membership.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
+test-feature-relations port model='dist/dari_ic.wasm':
+    node tests/feature-relations.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+# 直接验证算子组合、证据传递和连接基数。
+test-operator-contract: telora
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test operator_contract
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test plan_summary
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test audit_soundness
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test relational_proofs
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test union_order_identity
+    vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test complete_references
+
+[positional-arguments]
+test-feature-operators port model='dist/dari_ic.wasm': test-operator-contract
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for suite in latest union group count pivot evidence link proof selection composition; do
+        node "tests/feature-$suite.mjs" "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+    done
+
+# 独立验证内存 JS 后端，不替换 Dari 生产编译器。
+test-telora-memory-js:
+    cd vendors/telora && cargo build -p telora-host-wasm --target wasm32-unknown-unknown --profile wasm-release --no-default-features --features compiler
+    node tests/telora-memory-js.mjs

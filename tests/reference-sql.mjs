@@ -1,20 +1,27 @@
+import {createIntegration as createLegacy} from '../vendors/dari/tests/legacy-model.ts';
+import {legacyCompile} from './legacy-compiler.mjs';
 // Run with `just test-reference-sql PORT OUTPUT_DIRECTORY [QUESTION_PATTERN]`.
 // The UQL reference executor runs on the same fixture, not a OneQuery server.
 import { globSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { check, resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
-import { createIntegration } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { resolve } from '../vendors/dari/packages/dari-core/src/index.ts';
+import { createIntegration, createExecution } from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
+import { loadUqlExecutor } from '../vendors/dari/packages/dari-model/src/uql-executor.ts';
 import { openSqlite } from '../vendors/dari/packages/dari-model/src/sqlite-executor.ts';
 import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-executor.ts';
 
 const [model, database, out, pattern = '.'] = process.argv.slice(2);
 if (!out) throw Error('Expected model, database, output directory and optional question pattern');
+const external = process.argv[6] === 'external';
+const frontend = external || process.argv[6] === 'frontend';
+const adapter = process.argv[7];
+if (external && !adapter) throw Error('Expected UQL executor module');
 const filter = new RegExp(pattern);
 const questions = globSync('exam/questions/D[1-6]/D?-???.md')
   .filter(file => filter.test(basename(file, '.md'))).sort();
 if (!questions.length) throw Error('No questions selected');
-mkdirSync(out, { recursive: true, mode: 0o700 });
+mkdirSync(out, { recursive: !external, mode: 0o700 });
 const context = {
   epochMillis: Date.parse(process.env.REFERENCE_NOW ?? '2026-12-25T08:00:00Z'),
   timeZone: process.env.REFERENCE_ZONE ?? 'Asia/Shanghai',
@@ -33,8 +40,8 @@ async function openHost(dialect, driver) {
     },
     close: () => driver.close(),
   };
-  const host = await createIntegration({ model, dialect, [dialect.toLowerCase()]: recorder });
-  return { host, driver, queries };
+  const host = await (frontend?createIntegration:createLegacy)({ model, dialect, checkOnly:true });
+  return { host, driver, queries, dialect, recorder };
 }
 
 function normalize(result) {
@@ -55,23 +62,27 @@ function normalize(result) {
   return { rows, total: result.total, overview, pivot };
 }
 
-async function run({ host, queries, driver }, src) {
+async function run({ host, queries, driver, dialect, recorder }, src) {
   queries.length = 0;
-  if (driver.statements) driver.statements.length = 0;
+  if (!external && driver.statements) driver.statements.length = 0;
   const results = [];
   const before = host.bridge.stats.requests;
   let stage = 'check';
   try {
-    const plan = check(src, host.checker, host.options);
+    const artifact = structuredClone(frontend ? host.compile(src) : legacyCompile(host,src,dialect));
+    stage = 'load';
+    const loaded = createExecution({dialect,[dialect.toLowerCase()]:recorder},artifact,src,host.checker.implementationId);
+    const plan = loaded.program;
+    if (queries.length || plan.model) throw Error('compiler or loader crossed execution boundary');
     const needsQuery = [...plan.bindings.values()].some(b => b.modelPlan);
-    if (host.bridge.stats.requests - before !== Number(needsQuery)) throw Error('unexpected compile_program count');
+    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected compile_program count');
     stage = 'resolve';
     const executor = {
-      ...host.executor,
+      ...loaded.executor,
       async execute(...args) {
         const slot = results.length;
         results.push(null);
-        const result = await host.executor.execute(...args);
+        const result = await loaded.executor.execute(...args);
         results[slot] = normalize(result);
         return result;
       },
@@ -79,6 +90,7 @@ async function run({ host, queries, driver }, src) {
     const answer = await resolve(plan, {}, {
       model: executor, contextContractId: host.options.contextContractId, context, interactiveAnswer: true,
     });
+    if (host.bridge.stats.requests - before !== Number(frontend || needsQuery)) throw Error('unexpected proof replay during execution');
     if (needsQuery && !queries.length) throw Error('no SQL executed');
     return { queries, results, document: answer.dataDocument, warnings: plan.warnings.map(w => w.code) };
   } catch (e) {
@@ -86,10 +98,20 @@ async function run({ host, queries, driver }, src) {
   }
 }
 
-const sqlite = await openHost('Sqlite', openSqlite(database));
-const uql = await openHost('Uql', openUqlReferenceExecutor(database));
+const resources = [];
+async function register(dialect, driver) {
+  resources.push(driver);
+  const session = await openHost(dialect, driver);
+  resources.push(session.host);
+  return session;
+}
 let passed = 0;
 try {
+  const uql = await register('Uql', external
+    ? await loadUqlExecutor(adapter, { model })
+    : openUqlReferenceExecutor(database));
+  const sqlite = await register('Sqlite', openSqlite(database));
+  if (external) console.log('External UQL executor', basename(adapter));
   for (const file of questions) {
     const id = basename(file, '.md');
     const src = readFileSync(file.replace(/\.md$/, '.dari'), 'utf8');
@@ -103,12 +125,12 @@ try {
       if (!isDeepStrictEqual(JSON.parse(json(a.results)), JSON.parse(json(b.results)))) problems.push('result mismatch');
       if (a.document !== b.document) problems.push('document mismatch');
     }
-    writeFileSync(join(out, id + '.json'), json({ context, sqlite: a, uql: b }), { mode: 0o600 });
+    writeFileSync(join(out, id + '.json'), json({ context, sqlite: a, uql: b, externalExecutor: external ? basename(adapter) : undefined }), { mode: 0o600 });
     console.log(id, problems.join(' | ') || 'OK', a.queries.length, b.queries.length);
     if (!problems.length) passed++;
   }
 } finally {
-  await Promise.all([sqlite.host.close(), uql.host.close(), sqlite.driver.close()]);
+  await Promise.all(resources.map(async resource => resource.close()));
 }
 console.log(`${passed}/${questions.length}`);
 if (passed !== questions.length) process.exitCode = 1;

@@ -6,6 +6,7 @@
 
 | 路径 | 内容 |
 |---|---|
+| `composition/` | Dari、Ontology 与 model_ic 的组合入口，构建生成 `dist/dari_ic.wasm` |
 | `vendors/telora` | 编译器（Rust），把领域模型编成 wasm |
 | `vendors/lab-ontology` | IC 领域模型定义，产物 `dist/ontology_ic.wasm` |
 | `vendors/dari` | 引擎与 DSH 插件（`packages/dsh/*` 发布插件制品） |
@@ -37,7 +38,7 @@ mise exec -- just deploy 10924
 mise exec -- just run 10924
 ```
 
-`just deploy` 会从当前子模块源码构建 IC 模型和 Dari 插件，并更新端口独立的模型、插件和运行时。安装成功后会通知该端口的 `just run` 监听器重启 DSH Web。首次部署后用 `just run` 在前台启动服务，打开终端打印的访问地址即可体验问数。部署和运行命令需显式指定端口，示例使用 `10924`。
+`just deploy` 默认通过 `just build-composition` 从当前子模块源码构建 IC 组合模块和 Dari 插件，并更新端口独立的模型、插件和运行时。安装成功后会通知该端口的 `just run` 监听器重启 DSH Web。首次部署后用 `just run` 在前台启动服务，打开终端打印的访问地址即可体验问数。部署和运行命令需显式指定端口，示例使用 `10924`。
 
 `just deploy 10924` 会在该端口缺少数据库时调用 `just generate-data 10924`。数据库和元数据分别保存在 `.deploy/10924/dsh/db.sqlite` 和 `.deploy/10924/dsh/db.sqlite.json`。后续部署校验 SHA-256 并复用该端口的数据。主动执行 `just generate-data 10924` 会刷新该端口的数据和 UTC 截至时刻。可通过 `just deploy 10924 <模型> <数据库>` 指定其他来源，数据库旁须有同名的 `.json` 元数据文件。
 
@@ -71,7 +72,7 @@ just exam "$PORT" wait 60
 - `Approval` 需要考官审核后执行 `just exam "$PORT" approve s1 "$ITEM_ID" Allow` 或选择 `Reject`。
 - 没有待办时继续 `wait`。用 `list` 查看会话和剩余队列，用 `report s1` 生成逐问统计报告。用 `help` 查看其他命令。
 
-多会话可沿用插件的决策格式，例如 `just exam "$PORT" decide '{"items":{"s1":{"kind":"Advance"},"s2":{"kind":"Follow"}},"timeout":60}'`。决策默认立即返回，`wait` 默认等 60 秒。等待不阻塞其他 CLI。批量决策若有失败，先核对各项回执，避免重发成功项。
+多会话可沿用插件的决策格式，例如 `just exam "$PORT" decide '{"decides":{"s1":{"kind":"Advance"},"s2":{"kind":"Follow"}},"timeout":60}'`。决策默认立即返回，`wait` 默认等 60 秒。等待不阻塞其他 CLI。批量决策若有失败，先核对各项回执，避免重发成功项。
 
 用 `touch "${DEPLOY_ROOT:-.deploy}/$PORT/exam-service/.ctrl"` 重启考官。重启后从本地进度恢复队列和派发记录，向考生重新订阅待办。考生登录链接更换后也要重启考官。若 `list` 返回 `retryAdvance: true`，用 `advance` 复用原请求 ID 重试。已有会话可用 `attach` 接入，再通过 `decide` 发送 `Follow` 关注，接入前的派题记录不计入本服务报告。
 
@@ -135,4 +136,19 @@ git submodule update --init --recursive
 
 升级时在子模块的工作分支完成改动与验收，经授权提交后，再在父仓更新对应 gitlink。`exam` 的题目、数据生成与模型契约需要联合核对。
 
-`just build-model` 会先用 `vendors/telora` 重新编编译器，再编模型，保证编译器与插件运行时 ABI 一致；不要用系统里其它版本的 telora 编产物。
+`just build-composition` 使用 `vendors/telora` 固定的编译器构建 IC 组合模块。构建时先从 `vendors/dari/grammar/src/syntax.telora` 生成预编译文法表和强类型 CST 访问器。可用 `just generate-dari-syntax dist/syntax.telora` 单独查看生成模块。`just build-model` 生成的独立模型仅适用于模型接口测试，缺少 Dari 程序编译入口。
+
+
+### 查询表达式与证明回归
+
+投影、分组、分区平均和相对筛选使用上游列的类型、度量能力和来源证据。直接别名保留身份。计算列记录输入依赖，只有已证明空值位置保持一致时才传递对应证据。分组前的计算列使用独立名称，不能遮蔽用户投影。
+
+构建组合模块后，在已有数据的本地实验端口运行下列检查。示例端口为 `10924`。
+
+```sh
+just test-frontend
+just test-membership 10924
+just test-feature-relations 10924
+```
+
+后两项用 SQLite 和本地 UQL 参考执行器对照直接表达式、显式投影和跨查询匹配，并验证非法单位换算、缺失身份和不允许的聚合仍会被拒绝。
