@@ -1,0 +1,9 @@
+# 按采样时间取最新一行，再将至多一行的结果转换为可选行，应当通过。
+data rows = query! {
+  from(ic::DEVICE_CPU_SAMPLES as s)
+  |> project({v:s.ts})
+  |> order_by(desc($.v))
+  |> top(1)
+};
+data row = rows |> into_opt();
+answer tree! { Answer [] };

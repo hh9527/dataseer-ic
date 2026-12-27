@@ -416,6 +416,10 @@ test-frontend-execution port model='dist/dari_ic.wasm':
     node tests/frontend-execution.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
+test-optional-time-row port model='dist/dari_ic.wasm':
+    node tests/optional-time-row.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
+
+[positional-arguments]
 test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3" frontend
 
