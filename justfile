@@ -347,7 +347,7 @@ install-profile deploy_port role="candidate":
     JS
     say "启动：$DSH_HOME_DIR/run.sh（端口 ${INSTALL_PORT}，工作区 ${DEPLOY_WORKSPACE}）"
 
-test-composition model="dist/dari_ic.wasm":
+test-composition model="dist/dari_ic.wasm": build-host-wasm
     node vendors/dari/tests/v4-integration.ts {{quote(model)}}
 
 # 隔离核验安装和启动，不构建真实插件、不启动服务。
@@ -424,23 +424,23 @@ test-exam-service:
 
 # 逐题检查参考答案，在同一份只读数据上比较 SQLite 和 UQL 参考执行结果。输出包含 SQL、参数及数据。
 [positional-arguments]
-test-reference-sql port output pattern='.' model='dist/dari_ic.wasm':
+test-reference-sql port output pattern='.' model='dist/dari_ic.wasm': build-host-wasm
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
 
 [positional-arguments]
-test-frontend-execution port model='dist/dari_ic.wasm':
+test-frontend-execution port model='dist/dari_ic.wasm': build-host-wasm
     node tests/frontend-execution.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
-test-optional-time-row port model='dist/dari_ic.wasm':
+test-optional-time-row port model='dist/dari_ic.wasm': build-host-wasm
     node tests/optional-time-row.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
-test-dari-js port model='dist/dari_ic.wasm':
+test-dari-js port model='dist/dari_ic.wasm': build-host-wasm
     node tests/dari-js.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
-test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm':
+test-frontend-sql port output pattern='.' model='dist/dari_ic.wasm': build-host-wasm
     node tests/reference-sql.mjs "$4" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$3"
 
 # 逐题核对两次全卷执行的渲染、分页请求、绑定和有序行集。
@@ -455,7 +455,7 @@ test-uql-length output expected_queries='498':
     node tests/uql-length.mjs "$1" "$2"
 
 [positional-arguments]
-test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm':
+test-external-uql port output executor pattern='.' model='dist/dari_ic.wasm': build-host-wasm
     node tests/reference-sql.mjs "$5" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite "$2" "$4" external "$3"
 
 # Compile the grammar separately. Only the generated tables and CST views ship.
@@ -519,7 +519,7 @@ test-dari-delivery output bundle='vendors/dari/dist/dsh-plugin-dari-client/lib/c
 test-dari-client:
     node vendors/dari/packages/dsh/dsh-plugin-dari-client/tests/client-test.mjs
 
-test-dari-hydration model='dist/dari_ic.wasm':
+test-dari-hydration model='dist/dari_ic.wasm': build-host-wasm
     node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
 
 test-dari-core model='dist/dari_ic.wasm': build-host-wasm
@@ -529,10 +529,10 @@ test-dari-core model='dist/dari_ic.wasm': build-host-wasm
     npm --prefix vendors/dari run build
     npm --prefix vendors/dari test -- {{quote(absolute_path(model))}}
 
-test-dari-overview model='dist/dari_ic.wasm':
+test-dari-overview model='dist/dari_ic.wasm': build-host-wasm
     node vendors/dari/tests/viewport-overview-test.ts {{quote(model)}}
 
-benchmark-frontend model='dist/dari_ic.wasm' mode='compile':
+benchmark-frontend model='dist/dari_ic.wasm' mode='compile': build-host-wasm
     node tests/frontend-benchmark.mjs {{quote(model)}} {{quote(mode)}}
 
 [positional-arguments]
@@ -543,11 +543,11 @@ test-deployed-compiler port:
     node tests/dari-workers.mjs "$dir/ontology_ic.wasm" "$dir/db.sqlite" "$dir/packages/dsh-plugin-dari/lib/index.mjs"
 
 [positional-arguments]
-test-membership port model='dist/dari_ic.wasm':
+test-membership port model='dist/dari_ic.wasm': build-host-wasm
     node tests/membership.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 [positional-arguments]
-test-feature-relations port model='dist/dari_ic.wasm':
+test-feature-relations port model='dist/dari_ic.wasm': build-host-wasm
     node tests/feature-relations.mjs "$2" {{quote(exam_deploy_root)}}/"$1"/dsh/db.sqlite
 
 # 直接验证算子组合、证据传递和连接基数。
@@ -560,7 +560,7 @@ test-operator-contract: telora
     vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/ontology test complete_references
 
 [positional-arguments]
-test-feature-operators port model='dist/dari_ic.wasm': test-operator-contract
+test-feature-operators port model='dist/dari_ic.wasm': test-operator-contract build-host-wasm
     #!/usr/bin/env bash
     set -euo pipefail
     for suite in latest union intermediate group count pivot evidence link exists unknown-type proof selection composition normalization knowledge alarm-power; do
