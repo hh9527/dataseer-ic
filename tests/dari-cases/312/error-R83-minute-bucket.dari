@@ -1,0 +1,36 @@
+# 口径：站点名称精确匹配 neosight37；设备 IP 属于 10.0.0.0/8 网段。
+# 设备范围覆盖网络、服务器、存储（含 FC 交换机）与 PON 设备的整机 CPU 采样。
+# 时间范围为最近 1 小时滚动窗口（截至查询时刻），按 1 分钟分桶（UTC），
+# 每桶取该桶内全部有效采样的平均值，按设备身份去重后逐台展示趋势。
+
+data ctx = context! { now: Context::Now, tz: Context::ClientTz };
+data window = rolling_range(ctx.now, hours(1));
+data ts_format = { time_zone: ctx.tz, date_style: DateStyle::DateTime };
+
+data rows = query! {
+    from(ic::DEVICE_CPU_SAMPLES as k)
+    |> filter(in_range(k.ts, window))
+    |> filter(is_some(k.cpu_usage))
+    |> filter(starts_with(k.ip_address |> unwrap_or(""), "10."))
+    |> filter((k.site_name == "neosight37") |> unwrap_or(False))
+    |> group_by({device: k.device_id, bucket: time_bucket(k.ts, BucketUnit::Minute)})
+    |> project({
+        device: $.device,
+        bucket: $.bucket,
+        cpu: avg(k.cpu_usage)
+    })
+    |> order_by(asc($.bucket), asc($.device))
+    |> fit_to_view()
+};
+
+answer tree! {
+    Answer [
+        h1 ["neosight37 站点 10 网段设备最近 1 小时 CPU 利用率趋势"],
+        p ["口径：站点名称精确匹配 neosight37；设备 IP 属于 10.0.0.0/8 网段；设备范围覆盖网络、服务器、存储（含 FC 交换机）与 PON 设备的整机 CPU 采样；时间范围为最近 1 小时滚动窗口（截至查询时刻），按 1 分钟分桶，每桶取有效采样平均值。"],
+        Table(data = rows, spec = {
+            columns: [$.device, $.bucket, $.cpu],
+            labels: {device: "设备 ID", bucket: "时间", cpu: "CPU 使用率（桶内均值）"},
+            formats: { bucket: ts_format }
+        })
+    ]
+};

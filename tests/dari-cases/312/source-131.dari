@@ -1,0 +1,22 @@
+# 口径：10 网段指设备台账 IP 落在 10.0.0.0/8 内的网络设备（ic::NETWORK_DEVICE）。
+# 告警按主设备归属（每条告警至多匹配一台主设备），只统计未清除告警（cleared = Uncleared，清除状态为空的记录不计入）。
+# 按告警级别分组统计告警条数，按级别严重程度降序展示。
+
+data rows = query! {
+    from(ic::CURRENT_ALARM as a)
+    |> filter((a.cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False))
+    |> group_by(deny_none(a.severity))
+    |> project({severity: $.severity, n: count()})
+    |> order_by(asc($.severity))
+};
+
+answer tree! {
+    Answer [
+        h1 ["10 网段网络设备各级别未清除告警数量"],
+        p ["口径：10 网段指设备台账 IP 以 10. 开头的网络设备；告警按主设备归属，只统计未清除告警（清除状态为空的记录不计入），按告警级别分组统计告警条数。"],
+        Table(data = rows, spec = {
+            columns: [$.severity, $.n],
+            labels: {severity: "告警级别", n: "未清除告警数"}
+        })
+    ]
+};

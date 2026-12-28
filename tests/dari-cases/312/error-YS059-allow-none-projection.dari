@@ -1,0 +1,26 @@
+data ctx = context! { now: Context::Now, tz: Context::ClientTz };
+
+data onu_hit = query! {
+    from(ic::PON_ONU_KPI as k)
+    |> filter(is_some(k.optical_module_temperature))
+    |> filter(is_some(k.transmit_optical_power))
+    |> connect(deny_none(k->device) as d)
+    |> connect(allow_none(d->site) as s)
+    |> group_by({device: d})
+    |> project({device: d.id, name: d.name, ip: allow_none(d.ip_address),
+                site: allow_none(s.site_name),
+                temp: latest(k.optical_module_temperature),
+                tx: latest(k.transmit_optical_power)})
+    |> filter(deny_none($.temp > DegreesCelsius(40)))
+    |> filter(deny_none($.tx < Dbm(-1.77)))
+    |> order_by(asc($.name))
+    |> fit_to_view()
+};
+
+answer tree! {
+    Answer [
+        h1 ["测试"],
+        Table(data = onu_hit, spec = {columns: [$.name, $.temp, $.tx],
+            labels: {name: "设备名称", temp: "光模块温度", tx: "发送光功率"}})
+    ]
+};

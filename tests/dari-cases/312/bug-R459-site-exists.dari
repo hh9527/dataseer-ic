@@ -1,0 +1,43 @@
+data alarms = query! {
+    from(ic::CURRENT_ALARM as a)
+    |> filter((a.cleared == ic::AlarmCleared::Uncleared) |> unwrap_or(False))
+    |> filter((a.severity == ic::AlarmSeverity::Warning) |> unwrap_or(False))
+    |> filter(exists(a->main_device_sites as s, (s.site_name == "testNeosight123") |> unwrap_or(False)))
+    |> project({
+        seq: a.alarm_sequence_number,
+        name: a.alarm_name,
+        severity: a.severity,
+        domain: a.main_resource_domain,
+        device: a.managed_object_name,
+        occur: a.occurred_at,
+        latest: a.latest_occur_utc,
+        cause: a.probable_cause,
+        location: a.location,
+        tenant: a.tenant_name,
+        acked: a.acknowledged
+    })
+    |> order_by(desc($.occur), asc($.seq))
+    |> fit_to_view()
+};
+answer tree! {
+    Answer [
+        h1 ["站点 testNeosight123 下当前未清除的提示告警"],
+        p ["口径：站点名称精确匹配 testNeosight123，站点归属按告警主设备在设备台账中的所属站点判定；告警级别为「提示」（Warning）；清除状态为「未清除」，清除状态为空的记录不计入；每条告警一行，按告警流水号去重。"],
+        Table(data = alarms, spec = {
+            columns: [$.seq, $.name, $.severity, $.domain, $.device, $.occur, $.latest, $.cause, $.location, $.tenant, $.acked],
+            labels: {
+                seq: "告警流水号",
+                name: "告警名称",
+                severity: "告警级别",
+                domain: "主设备域",
+                device: "主设备名称",
+                occur: "发生时间",
+                latest: "最近发生时间",
+                cause: "可能原因",
+                location: "位置",
+                tenant: "所属客户",
+                acked: "确认状态"
+            }
+        })
+    ]
+};
