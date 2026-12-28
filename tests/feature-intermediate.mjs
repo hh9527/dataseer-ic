@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
 import {resolve} from '../vendors/dari/packages/dari-core/src/index.ts';
 import {createIntegration,createExecution} from '../vendors/dari/packages/dari-model/src/dari-integration.ts';
 import {openUqlReferenceExecutor} from '../vendors/dari/tests/uql-reference-executor.ts';
@@ -111,6 +112,95 @@ for (const dialect of ['Sqlite','Uql']) {
       && e.diagnostics[0].message==='Ambiguous relation endpoint';
     reject(declare(linked)+consumer(rebound,'count()'),ambiguous);
     reject(declare(linked)+consumer('active','project({id:$.device_id}) |> count()'),ambiguous);
-    console.log(dialect,'unprojected intermediate query composition passed');
+    await checkRelationInstances(dialect,compiler,run);
+    console.log(dialect,'intermediate query composition and relation instances passed');
   } finally { await compiler.close(); }
+}
+
+// RFC 0015: the two models declare their parent edges in opposite directions.
+// Select actual siblings plus a child whose real parent is outside the selection.
+async function checkRelationInstances(dialect,compiler,run) {
+  const db = new DatabaseSync(database,{readOnly:true});
+  try {
+    for (const [dataset,type,table,id,parent,up,down] of [
+      ['SITE','SiteById','V_SITE','SITE_ID','REF_PARENT_SUBNET','parent_site','child_sites'],
+      ['PON_DEVICE','PonElementById','EntPonElement','id','parentOltResId','parent_pon_device','child_pon_devices'],
+    ]) {
+      const edges = db.prepare(`SELECT c.${id} child,p.${id} parent FROM ${table} c
+        JOIN ${table} p ON c.${parent}=p.${id}
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} g WHERE g.${id}=p.${parent})
+        ORDER BY parent,child`).all();
+      const families = Map.groupBy(edges,row=>row.parent);
+      const siblings = [...families.values()].find(group=>group.length>=2);
+      assert.ok(siblings,`${dataset} needs siblings`);
+      const root = siblings[0].parent;
+      const orphan = edges.find(row=>row.parent!==root);
+      assert.ok(orphan,`${dataset} needs another parent`);
+      const ids = [root,siblings[0].child,siblings[1].child,orphan.child];
+      const sql = query => db.prepare(`WITH selected AS (
+        SELECT ${id} k,${parent} fk FROM ${table} WHERE ${id} IN (?,?,?,?)
+      ) ${query}`).all(...ids).map(row=>({...row}));
+      const inputs = {params:{root}};
+      const param = `type Params=Schema({root:ic::${type}}); data params:Params=input();`;
+      const literals = ids.slice(1).map(key=>`s.id == ic::${type}(${JSON.stringify(key)})`);
+      const scan = `from(ic::${dataset} as s) |> filter(s.id == params.root || ${literals.join(' || ')})`;
+      const rows = 'from(active as c)';
+      const query = (plan,steps,table=false,split=false) => param + declare(plan)
+        + (split ? `data peer=query! {${plan}};` : '') + consumer(rows,steps,table);
+      const connect = (role,policy='deny_none',from='c',alias='p',target='active') =>
+        `connect(${policy}(${from}->${role}),${target} as ${alias})`;
+      const inner = sql('SELECT c.k x,p.k y FROM selected c JOIN selected p ON c.fk=p.k ORDER BY x,y');
+      const outer = sql('SELECT c.k x,p.k y FROM selected c LEFT JOIN selected p ON c.fk=p.k ORDER BY x,y');
+      const children = sql('SELECT c.k x,p.k y FROM selected c JOIN selected p ON p.fk=c.k ORDER BY x,y');
+      assert.equal(inner.length,2);
+      assert.equal(outer.length,ids.length);
+      assert.ok(outer.some(row=>row.x===orphan.child && row.y===null));
+      assert.equal(children.length,2);
+      assert.equal(children[0].x,children[1].x);
+      for (const projected of [false,true]) {
+        const plan = projected ? `${scan} |> project({key:s.id})` : scan;
+        const key = projected ? 'key' : 'id';
+        const label = `${dialect} ${dataset} ${key}`;
+        async function compareRows(steps,expected,split=false) {
+          const text = query(plan,`${steps} |> order_by(asc($.x),asc($.y)) |> top(20)`,true,split);
+          const {result} = await run(text,inputs);
+          assert.deepEqual(result,expected,`${label} ${steps}`);
+        }
+        for (const [role,policy,expected] of [[up,'deny_none',inner],[up,'allow_none',outer],[down,'deny_none',children]]) {
+          const project = `project({x:c.${key},y:p.${key}})`;
+          for (const split of [true,false]) {
+            const edge = connect(role,policy,'c','p',split?'peer':'active');
+            await compareRows(`${edge} |> ${project}`,expected,split);
+          }
+          const count = await run(query(plan,`${connect(role,policy)} |> count()`),inputs);
+          assert.equal(count.result,expected.length,`${label} ${role} ${policy}`);
+        }
+        const semi = `filter(exists(c->${down},active))`;
+        assert.equal((await run(query(plan,`${semi} |> count()`),inputs)).result,
+          sql('SELECT c.k FROM selected c WHERE EXISTS (SELECT 1 FROM selected p WHERE p.fk=c.k)').length);
+        // Traversing back down includes both the original child and its sibling.
+        const pair = `project({x:c.${key},y:q.${key}})`;
+        const siblingPairs = sql(`SELECT c.k x,q.k y FROM selected c JOIN selected p ON c.fk=p.k
+          JOIN selected q ON q.fk=p.k ORDER BY x,y`);
+        assert.equal(siblingPairs.length,4);
+        const descend = connect(down,'deny_none','p','q');
+        await compareRows(`${connect(up)} |> ${descend} |> ${pair}`,siblingPairs);
+        await compareRows(`${connect(up,'allow_none')} |> filter(is_some(p.${key})) |> ${descend} |> ${pair}`,siblingPairs);
+        await compareRows(`${connect(up)} |> ${connect(up,'deny_none','c','q')} |> ${pair}`,inner);
+      }
+      const reject = (plan,steps,code) => assert.throws(()=>compiler.compile(query(plan,steps)),
+        e=>e.diagnostics?.[0]?.code===code,`${dialect} ${dataset} ${steps}`);
+      reject(`${scan} |> project({key:s.alias})`,`${connect(up)} |> count()`,'relation-endpoint-mismatch');
+      reject(scan,`${connect(dataset==='SITE'?'parent_pon_device':'parent_site')} |> count()`,'unknown-nav-role');
+      reject(scan,`${connect(up,'deny_none','c','c')} |> count()`,'model-capability');
+      reject(scan,`filter(exists(c->${up},active)) |> project({v:p.id}) |> count()`,'unknown-binding');
+      reject(scan,`${connect(down)} |> group_by({k:c.id}) |> project({k:$.k,v:p.id}) |> count()`,'model-grouping');
+      // An explicitly matched parent does not prove a separately joined child exists.
+      reject(scan,`${connect(up,'allow_none')} |> filter(is_some(p.id))
+        |> ${connect(down,'allow_none','c','z')} |> ${connect(up,'deny_none','z','q')} |> count()`,
+        'relation-endpoint-nullable-key');
+      reject(scan,`${connect(up)} |> project({child:c.id,parent:p.id})
+        |> ${connect(down,'deny_none','$','q')} |> count()`,'relation-endpoint-mismatch');
+    }
+  } finally { db.close(); }
 }
