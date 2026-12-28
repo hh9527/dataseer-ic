@@ -9,7 +9,7 @@ import { openUqlReferenceExecutor } from '../vendors/dari/tests/uql-reference-ex
 import { TeloraWasmGc } from '../vendors/dari/packages/dari-model/src/telora-wasm-gc.mjs';
 
 const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
-  readFileSync('vendors/dari/packages/dari-model/src/telora-host.wasm'));
+  readFileSync('vendors/dari/packages/dari-model/dist/telora-host.wasm'));
 const peer = 'data pool=query! {from(ic::NETWORK_DEVICE as r) |> project({key:r.id})};';
 const projected = '|> project({key:x.id,label:x.name,flag:starts_with(x.name,"A")})';
 const query = (predicate, before = '', prefix = '') => `# 设备 🧭\r\n${prefix}

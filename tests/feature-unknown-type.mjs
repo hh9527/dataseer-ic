@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { TeloraWasmGc } from '../vendors/dari/packages/dari-model/src/telora-wasm-gc.mjs';
 
 const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
-  readFileSync('vendors/dari/packages/dari-model/src/telora-host.wasm'));
+  readFileSync('vendors/dari/packages/dari-model/dist/telora-host.wasm'));
 for (const dialect of ['Sqlite', 'Uql']) {
   function inspect(left, right, before = '', op = '==') {
     const source = `# 告警类型 🧭\r\ndata hit=query! {from(ic::CURRENT_ALARM as a) ${before}

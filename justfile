@@ -17,7 +17,11 @@ build-dsh-dari:
     #!/usr/bin/env bash
     set -euo pipefail
     command -v pnpm >/dev/null 2>&1 || { printf 'build: 需要 pnpm\n' >&2; exit 1; }
-    # 插件随 dari 仓库演进：默认从同级 ../dari 构建，可用 DARI_REPO 指定。
+    # 调用方可复用同一版 Telora 的 Host，默认由伞仓构建。
+    if [[ -z "${TELORA_HOST_WASM:-}" ]]; then
+      just build-host-wasm
+      export TELORA_HOST_WASM="$PWD/dist/telora/telora-host.wasm"
+    fi
     DARI_REPO="${DARI_REPO:-$PWD/vendors/dari}"
     # 首次构建前补齐依赖：引擎用 npm，插件用 pnpm。
     [ -d "$DARI_REPO/node_modules" ] || npm --prefix "$DARI_REPO" ci --ignore-scripts
@@ -26,12 +30,24 @@ build-dsh-dari:
     # dari 制品单独打包，供部署里的 LSP 使用；插件自身不携带 dari 运行时。
     rm -rf "$DARI_REPO/dist/dari"
     node "$DARI_REPO/scripts/package-runtime.mjs" "$DARI_REPO/dist/dari"
+    cmp "$TELORA_HOST_WASM" "$DARI_REPO/dist/dari/lib/telora-host.wasm"
+    cmp "$TELORA_HOST_WASM" "$DARI_REPO/dist/dsh-plugin-dari/lib/telora-host.wasm"
+
+# 使用与模型编译器相同的 Telora 检出，独立缓存纯运行时构建。
+build-host-wasm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${TELORA_HOST_WASM:-}" ]]; then
+      just --justfile vendors/telora/justfile build-host-wasm "$PWD/dist/telora"
+      export TELORA_HOST_WASM="$PWD/dist/telora/telora-host.wasm"
+    fi
+    node vendors/dari/scripts/prepare-host.mjs
 
 # 构建 telora 编译器（取自 submodule，保证与 dari 的运行时 ABI 一致）。
 telora:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build --release --manifest-path vendors/telora/Cargo.toml
+    cargo build --locked --release --package telora --manifest-path vendors/telora/Cargo.toml
 
 # 构建 IC 模型；编译器固定用 submodule 的 release 二进制。
 [positional-arguments]
@@ -227,7 +243,7 @@ install-profile deploy_port role="candidate":
 
     # ── 2. profile ───────────────────────────────────────────────────────────────
     if [ ! -f "$MANIFEST" ]; then
-      say "初始化 profile $PROFILE（$PROFILE_DIR）"
+      say "初始化 profile ${PROFILE}（${PROFILE_DIR}）"
       DSH_HOME="$DSH_HOME_DIR" "${DSH_ARR[@]}" plugin --profile "$PROFILE" install \
         || fail "初始化 profile $PROFILE 失败"
     fi
@@ -329,7 +345,7 @@ install-profile deploy_port role="candidate":
       'default:\n    @just --list\n\n[positional-arguments]\nrun-dsh *args:\n    @'+quote(direct)+' "$@"\n\n'+
       '[positional-arguments]\nrun *args:\n    @'+quote(watched)+' "$@"\n');
     JS
-    say "启动：$DSH_HOME_DIR/run.sh（端口 $INSTALL_PORT，工作区 $DEPLOY_WORKSPACE）"
+    say "启动：$DSH_HOME_DIR/run.sh（端口 ${INSTALL_PORT}，工作区 ${DEPLOY_WORKSPACE}）"
 
 test-composition model="dist/dari_ic.wasm":
     node vendors/dari/tests/v4-integration.ts {{quote(model)}}
@@ -458,7 +474,7 @@ generate-dari-syntax output: telora
     node -e 'const fs=require("node:fs"); const source=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); fs.writeFileSync(process.argv[2],source)' "$stage/bindings.json" "$1"
 
 # 隔离编译组合服务，不覆盖当前部署或独立模型。
-build-composition:
+build-composition: build-host-wasm
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
@@ -485,7 +501,7 @@ build-composition:
 test-model-proof filter='surface_rows': telora
     vendors/telora/target/release/telora --with-memory-limit 1024 --request-fuel 100000 -C vendors/lab-ontology/model_ic test "$1"
 
-test-frontend model='dist/dari_ic.wasm':
+test-frontend model='dist/dari_ic.wasm': build-host-wasm
     node tests/frontend.mjs {{quote(model)}}
 
 test-dari-types:
@@ -506,7 +522,11 @@ test-dari-client:
 test-dari-hydration model='dist/dari_ic.wasm':
     node vendors/dari/packages/dsh/dsh-plugin-dari/tests/web-hydration-test.ts {{quote(absolute_path(model))}}
 
-test-dari-core model='dist/dari_ic.wasm':
+test-dari-core model='dist/dari_ic.wasm': build-host-wasm
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export TELORA_HOST_WASM="${TELORA_HOST_WASM:-$PWD/dist/telora/telora-host.wasm}"
+    npm --prefix vendors/dari run build
     npm --prefix vendors/dari test -- {{quote(absolute_path(model))}}
 
 test-dari-overview model='dist/dari_ic.wasm':

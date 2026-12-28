@@ -34,6 +34,7 @@ if(cmd==='pnpm'){
  if(args.join(' ')==='run build'){
   if(process.env.FAIL_BUILD)process.exit(17);
   (${writeRelease.toString()})(path.resolve(process.cwd(),'../..'),'built',fs,path);
+  fs.copyFileSync(process.env.TELORA_HOST_WASM,path.resolve('../../dist/dsh-plugin-dari/lib/telora-host.wasm'));
  }
  if(args[0]==='install'){
   const bin=path.join(process.cwd(),'node_modules/.bin/dsh');fs.mkdirSync(path.dirname(bin),{recursive:true});
@@ -61,17 +62,25 @@ process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},50);
 function writeTool(file,content){fs.writeFileSync(file,content,{mode:0o755});}
 function readCalls(file){return fs.existsSync(file)?fs.readFileSync(file,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)):[];}
 function fixture(){
- const root=fs.mkdtempSync(path.join(TMP,'ic-install-')),repo=path.join(root,"author's source repo"),dari=path.join(repo,'vendors/dari');
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(TMP,'ic-install-'))),repo=path.join(root,"author's source repo"),dari=path.join(repo,'vendors/dari');
  fs.mkdirSync(path.join(repo,'runtime'),{recursive:true});
  fs.copyFileSync(path.join(REPO,'justfile'),path.join(repo,'justfile'));
  for(const file of ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','candidate-profile.patch.yml'])fs.copyFileSync(path.join(REPO,'runtime',file),path.join(repo,'runtime',file));
  fs.mkdirSync(path.join(dari,'packages/dsh/node_modules'),{recursive:true});fs.mkdirSync(path.join(dari,'node_modules'));
  fs.cpSync(path.join(REPO,'vendors/dari/packages/dsh/dsh-preset-dari'),path.join(dari,'packages/dsh/dsh-preset-dari'),{recursive:true,filter:p=>path.basename(p)!=='node_modules'});
  fs.mkdirSync(path.join(dari,'scripts'));
+ fs.mkdirSync(path.join(repo,'vendors/telora'));
+ fs.writeFileSync(path.join(repo,'vendors/telora/justfile'),`build-host-wasm target:
+    mkdir -p "{{target}}"
+    printf 'built host' > "{{target}}/telora-host.wasm"
+`);
+ fs.writeFileSync(path.join(dari,'scripts/prepare-host.mjs'),"import fs from 'node:fs'; fs.accessSync(process.env.TELORA_HOST_WASM);");
  fs.writeFileSync(path.join(dari,'scripts/package-runtime.mjs'),String.raw`
 import fs from 'node:fs';import path from 'node:path';
 fs.appendFileSync(process.env.CALL_LOG,JSON.stringify({cmd:'package-runtime',args:process.argv.slice(2)})+'\n');
-fs.mkdirSync(process.argv[2],{recursive:true});fs.writeFileSync(path.join(process.argv[2],'service.mjs'),'// packaged runtime');
+fs.mkdirSync(path.join(process.argv[2],'lib'),{recursive:true});
+fs.copyFileSync(process.env.TELORA_HOST_WASM,path.join(process.argv[2],'lib/telora-host.wasm'));
+fs.writeFileSync(path.join(process.argv[2],'service.mjs'),'// packaged runtime');
 `);
  writeRelease(dari,'initial',fs,path);
  fs.copyFileSync(
@@ -82,7 +91,7 @@ fs.mkdirSync(process.argv[2],{recursive:true});fs.writeFileSync(path.join(proces
  const tools=path.join(root,'tools');fs.mkdirSync(tools);
  for(const name of ['pnpm','dsh','watchexec','npm'])writeTool(path.join(tools,name),CALL_STUB);
  const log=path.join(root,'calls.jsonl'),env={...process.env,PATH:tools+':'+process.env.PATH,CALL_LOG:log,TEST_TOOLS:tools,JUST_TEMPDIR:root};
- for(const key of ['DSH_CMD','DSH_HOME','DSH_PROFILE','DEPLOY_ROOT','DARI_REPO','FAIL_BUILD'])delete env[key];
+ for(const key of ['DSH_CMD','DSH_HOME','DSH_PROFILE','DEPLOY_ROOT','DARI_REPO','TELORA_HOST_WASM','FAIL_BUILD'])delete env[key];
  const invoke=(args,extra={})=>spawnSync('just',['--justfile',path.join(repo,'justfile'),...args],{cwd:root,env:{...env,...extra},encoding:'utf8'});
  return {root,repo,dari,tools,log,env,invoke,target:(port,base=path.join(repo,'.deploy'))=>path.join(base,port,'dsh'),cleanup:()=>fs.rmSync(root,{recursive:true,force:true})};
 }
@@ -190,6 +199,9 @@ esac
    for(const file of ['run.sh','run-dsh.sh','.ctrl','demo-ws','runtime/pnpm-lock.yaml','packages/dsh-plugin-dari/lib/index.mjs','packages/dsh-plugin-dari-client/lib/client.mjs'])assert(fs.existsSync(path.join(target,file)),file);
    assert.equal(fs.readFileSync(path.join(target,'db.sqlite'),'utf8'),'database');
    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'db.sqlite.json'))),metadata);
+   for (const dir of ['dari','packages/dsh-plugin-dari']) {
+    assert.equal(fs.readFileSync(path.join(target,dir,'lib/telora-host.wasm'),'utf8'),'built host');
+   }
    const deployed = JSON.parse(fs.readFileSync(path.join(target,'demo-ws/dari.json')));
    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'../exam_ws/dari.json'))),deployed);
    assert.equal(deployed.dataFile,path.join(target,'db.sqlite'));

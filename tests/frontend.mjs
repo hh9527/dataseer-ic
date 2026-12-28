@@ -12,7 +12,7 @@ const render = source => resolve(check(source),{}, {interactiveAnswer:true,model
   context:{epochMillis:Date.parse('2026-12-25T08:00:00Z'),timeZone:'Asia/Shanghai'}});
 try {
 const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
-  readFileSync('vendors/dari/packages/dari-model/src/telora-host.wasm'));
+  readFileSync('vendors/dari/packages/dari-model/dist/telora-host.wasm'));
 function request(method, input) {
   const reply = runtime.request('ontology/model', {method, input});
   assert.ok(!reply.error, JSON.stringify(reply.diagnostics));

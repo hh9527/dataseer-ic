@@ -2,6 +2,13 @@
 
 伞仓库（umbrella）：把编译器、领域模型、引擎插件和考卷体系组装成一套可部署、可考核的问数产品。编译器、模型、引擎与测评仓库以 git submodule 引入，互不引用；本仓只做构建、部署与本机运行编排。
 
+## WasmGC 运行时
+
+在构建机安装 Rust 目标 `rustup target add wasm32-unknown-unknown`。离线构建需要预置该目标和锁文件对应的 Cargo 依赖。
+`just build-host-wasm` 从 `vendors/telora` 生成 `dist/telora/telora-host.wasm`。同一检出还负责编译 `dist/dari_ic.wasm`。
+`just build-dsh-dari` 默认构建 Host，通过 `TELORA_HOST_WASM` 把绝对路径交给 DARI，CLI 和 DSH 插件都随包携带这份文件。
+集成构建可以预设该变量，指向同一 Telora 版本生成的文件。部署机仅需运行制品。
+
 ## 目录
 
 | 路径 | 内容 |
