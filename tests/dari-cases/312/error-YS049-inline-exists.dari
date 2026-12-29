@@ -1,0 +1,13 @@
+# 取报告中的筛选片段，补上外层查询。
+data rows = query! {
+    from(ic::NETWORK_DEVICE as d)
+    |> filter(exists(
+        from(ic::NETWORK_DEVICE as r)
+        |> filter((r.ip_address == "10.136.252.182") |> unwrap_or(False))
+        |> filter((r.device_class == d.device_class) |> unwrap_or(False))
+        |> filter(r.id != d.id)
+        |> project({id: r.id})
+    ))
+    |> count()
+};
+answer tree! { Answer [UseValue(ref=rows)] };

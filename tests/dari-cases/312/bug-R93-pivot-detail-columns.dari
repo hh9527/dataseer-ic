@@ -1,0 +1,41 @@
+# 近 30 天设备型号包含 EA58 的 OLT 的当日不可达比率变化趋势
+# 口径：
+#   - 设备：光接入设备中的 OLT（光线路终端），设备型号（产品型号）包含 "EA58"
+#   - 时间窗：最近 30 天滚动窗口 [查询时刻 - 30 天, 查询时刻)
+#   - 当日不可达比率：按 OLT 与当地自然日分组，取该日采样的日均值
+#   - 趋势：每个 OLT 一条折线，横轴为当地自然日，纵轴为当日不可达比率
+
+data ctx = context! { now: Context::Now, tz: Context::ClientTz };
+data window = rolling_range(ctx.now, days(30));
+
+data trend = query! {
+    from(ic::PON_OLT as o)
+    |> filter((contains(o.product_name, "EA58")) |> unwrap_or(False))
+    |> connect(deny_none(o->kpis) as k)
+    |> filter(in_range(k.ts, window))
+    |> group_by({olt: o.name, day: time_bucket(k.ts, BucketUnit::Day, ctx.tz)})
+    |> project({
+        olt: $.olt,
+        day: $.day,
+        rate: avg(k.unreachable_rate)
+    })
+    |> pivot({
+        index: $.day,
+        columns: $.olt,
+        values: $.rate,
+        max_columns: 10,
+        rank_columns: [desc(window_measure($.rate)), asc($.olt)]
+    })
+    |> fit_to_view()
+};
+
+answer tree! {
+    Answer [
+        h1 ["近 30 天型号含 EA58 的 OLT 当日不可达比率趋势"],
+        LineChart(data = trend, spec = {
+            x: $.day,
+            connect_nulls: True
+        }),
+        p ["统计口径：设备为光接入设备中设备型号（产品型号）包含 EA58 的 OLT；时间窗为最近 30 天滚动窗口（查询时刻往前 30 天，左闭右开）；当日不可达比率按 OLT 与当地自然日分组，取该日采样的日均值；每个 OLT 一条折线，横轴为当地自然日；折线按窗口内不可达比率降序最多展示 10 台 OLT，超出时按该排序选线；缺失日期以断线表示。"]
+    ]
+};

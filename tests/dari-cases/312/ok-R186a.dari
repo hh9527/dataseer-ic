@@ -1,0 +1,63 @@
+# 查询设备 LSW_69 的 10GE 口与 100GE 口
+# 口径：设备名称精确匹配用户原文 "LSW_69"；
+#       10GE 口 / 100GE 口按接口名称前缀识别（10GE、100GE，不区分大小写），
+#       使用网络设备全量接口台账以覆盖物理端口与逻辑接口。
+
+data ports = query! {
+    from(ic::NETWORK_PORT as p)
+    |> connect(deny_none(p->device) as d)
+    |> filter(d.name == "LSW_69")
+    |> filter(starts_with(p.name, "10GE") || starts_with(p.name, "100GE"))
+    |> project({
+        device: d.name,
+        port: p.name,
+        speed_class: case_when(starts_with(p.name, "100GE"), "100GE", "10GE"),
+        interface_type: p.interface_type,
+        admin_status: p.admin_status,
+        operational_status: p.operational_status,
+        bandwidth: p.bandwidth
+    })
+    |> order_by(asc($.speed_class), asc($.port))
+    |> fit_to_view()
+};
+
+data count_10ge = query! {
+    from(ic::NETWORK_PORT as p)
+    |> connect(deny_none(p->device) as d)
+    |> filter(d.name == "LSW_69")
+    |> filter(starts_with(p.name, "10GE"))
+    |> group_by({})
+    |> project({n: count_distinct(p.id)})
+    |> into_one()
+};
+
+data count_100ge = query! {
+    from(ic::NETWORK_PORT as p)
+    |> connect(deny_none(p->device) as d)
+    |> filter(d.name == "LSW_69")
+    |> filter(starts_with(p.name, "100GE"))
+    |> group_by({})
+    |> project({n: count_distinct(p.id)})
+    |> into_one()
+};
+
+answer tree! {
+    Answer [
+        h1 ["设备 LSW_69 的 10GE 口与 100GE 口"],
+        p ["口径：设备名称精确匹配 LSW_69；10GE 口与 100GE 口按接口名称前缀识别（不区分大小写），取网络设备全量接口台账。"],
+        Kpi(label = "10GE 口数量") [UseValue(ref = count_10ge.n)],
+        Kpi(label = "100GE 口数量") [UseValue(ref = count_100ge.n)],
+        Table(data = ports, spec = {
+            columns: [$.device, $.port, $.speed_class, $.interface_type, $.admin_status, $.operational_status, $.bandwidth],
+            labels: {
+                device: "设备名称",
+                port: "接口名称",
+                speed_class: "速率类别",
+                interface_type: "接口类型",
+                admin_status: "管理状态",
+                operational_status: "运行状态",
+                bandwidth: "带宽"
+            }
+        })
+    ]
+};

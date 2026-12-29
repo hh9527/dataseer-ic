@@ -1,0 +1,85 @@
+data ctx = context! { now: Context::Now, tz: Context::ClientTz };
+data window = rolling_range(ctx.now, days(1));
+data ts_format = { time_zone: ctx.tz, date_style: DateStyle::DateTime };
+
+data ref_dev = query! {
+    from(ic::NETWORK_DEVICE as d)
+    |> filter((d.ip_address == "10.136.252.182") |> unwrap_or(False))
+    |> project({
+        name: d.name, ip: d.ip_address, cls: d.device_class, model: d.product_name,
+        sw: d.software_version, dev_ver: d.device_version, patch: d.patch_version
+    })
+    |> order_by(asc($.name))
+    |> fit_to_view()
+};
+
+data ref_targets = query! {
+    from(ic::NETWORK_DEVICE as r)
+    |> filter((r.ip_address == "10.136.252.182") |> unwrap_or(False))
+    |> project({cls: r.device_class, ref_id: r.id})
+};
+
+data eligible = query! {
+    from(ic::NETWORK_DEVICE as d)
+    |> filter(exists(d.device_class, ref_targets.cls))
+    |> filter(!exists(d.id, ref_targets.ref_id))
+    |> filter((d.software_version < "V200R022") |> unwrap_or(False))
+    |> project({
+        id: d.id, name: d.name, ip: d.ip_address, cls: d.device_class, model: d.product_name,
+        sw: d.software_version, status: d.unified_status
+    })
+};
+
+data peers = query! {
+    from(eligible as d)
+    |> project({name: d.name, ip: d.ip, cls: d.cls, model: d.model, sw: d.sw, status: d.status})
+    |> order_by(asc($.name))
+    |> fit_to_view()
+};
+
+data peer_count = query! {
+    from(eligible as d)
+    |> group_by({})
+    |> project({n: count()})
+    |> into_one()
+};
+
+data trend = query! {
+    from(ic::NETWORK_DEVICE_KPI as k)
+    |> filter(in_range(k.ts, window))
+    |> filter(exists(k.res_id, eligible.id))
+    |> group_by({device: k.device_name, bucket: ops::time_bucket(k.ts, BucketUnit::Hour, ctx.tz)})
+    |> project({
+        device: k.device_name,
+        bucket: time_bucket(k.ts, BucketUnit::Hour, ctx.tz),
+        cpu: avg(k.cpu_usage),
+        mem: avg(k.memory_usage)
+    })
+    |> order_by(asc($.bucket))
+    |> order_by(asc($.device))
+    |> fit_to_view()
+};
+
+answer tree! {
+    Answer [
+        h1 ["同类设备中版本低于 V200R022 的 CPU 与内存利用率趋势"],
+        p ["口径说明：同类设备指与 10.136.252.182 设备类型（网络设备分类）相同的其他网络设备，不含参照设备自身；版本按网元操作系统版本（软件版本）字典序低于 V200R022 筛选；趋势取最近 1 天（滚动 24 小时）整机 CPU 与内存利用率采样，按设备与小时求均值。"],
+        h2 ["参照设备"],
+        Table(data = ref_dev, spec = {
+            columns: [$.name, $.ip, $.cls, $.model, $.sw, $.dev_ver, $.patch],
+            labels: {name: "设备名称", ip: "IP 地址", cls: "设备类型", model: "产品型号", sw: "软件版本", dev_ver: "设备版本", patch: "补丁版本"}
+        }),
+        Kpi(label = "符合条件的设备台数") [UseValue(ref = peer_count.n)],
+        h2 ["设备清单"],
+        Table(data = peers, spec = {
+            columns: [$.name, $.ip, $.cls, $.model, $.sw, $.status],
+            labels: {name: "设备名称", ip: "IP 地址", cls: "设备类型", model: "产品型号", sw: "软件版本", status: "设备状态"}
+        }),
+        h2 ["CPU 与内存利用率趋势（按小时均值）"],
+        Table(data = trend, spec = {
+            columns: [$.device, $.bucket, $.cpu, $.mem],
+            labels: {device: "设备", bucket: "时间", cpu: "CPU 利用率", mem: "内存利用率"},
+            formats: {bucket: ts_format}
+        })
+    ]
+};

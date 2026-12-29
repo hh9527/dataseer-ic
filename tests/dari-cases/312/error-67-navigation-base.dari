@@ -1,0 +1,17 @@
+data ctx = context! { now: Context::Now };
+data window = rolling_range(ctx.now, hours(1));
+
+# 原失败写法（67.dari L27-L37）
+data detail = query! {
+    from(ic::SERVER_KPI as k)
+    |> filter(in_range(k.ts, window))
+    |> group_by({device: k.res_id})
+    |> project({id: k.res_id, avg_power: avg(k.system_power), samples: count()})
+    |> filter((($.avg_power > Watts(100)) |> unwrap_or(False)))
+    |> connect(deny_none($.id->device) as d)
+    |> project({name: d.name, ip: d.ip_address, avg_power: $.avg_power, samples: $.samples})
+    |> order_by(desc($.avg_power), asc($.name))
+    |> fit_to_view()
+};
+
+answer tree! { Answer [Table(data=detail)] };
