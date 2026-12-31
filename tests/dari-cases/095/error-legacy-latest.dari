@@ -1,4 +1,4 @@
-# 旧字段 cpu_usage_latest 应报错。每台设备的最新值用 latest(k.cpu_usage)。
+// 旧字段 cpu_usage_latest 应报错。每台设备的最新值用 latest(k.cpu_usage)。
 data stats = query! {
   from(ic::NETWORK_DEVICE_KPI as k)
   |> connect(deny_none(k->device) as d)

@@ -6,7 +6,7 @@ const runtime = new TeloraWasmGc(readFileSync(process.argv[2]),
   readFileSync('vendors/dari/packages/dari-model/dist/telora-host.wasm'));
 for (const dialect of ['Sqlite', 'Uql']) {
   function inspect(left, right, before = '', op = '==') {
-    const source = `# 告警类型 🧭\r\ndata hit=query! {from(ic::CURRENT_ALARM as a) ${before}
+    const source = `// 告警类型 🧭\r\ndata hit=query! {from(ic::CURRENT_ALARM as a) ${before}
       |> filter(${left} ${op} ${right}) |> count()};
       answer tree! {Answer [UseValue(ref=hit)]};`;
     const response = runtime.request('ontology/model', {method:'dari.queries', input:{source,dialect}});

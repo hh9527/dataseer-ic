@@ -1,4 +1,4 @@
-# 取报告中的筛选片段，补上外层查询。
+// 取报告中的筛选片段，补上外层查询。
 data rows = query! {
     from(ic::NETWORK_DEVICE as d)
     |> filter(exists(

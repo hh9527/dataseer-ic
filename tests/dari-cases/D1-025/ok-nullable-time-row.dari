@@ -1,4 +1,4 @@
-# 采样时间必填，改用允许为空的告警到达时间，区分无记录与记录中的时间为空。
+// 采样时间必填，改用允许为空的告警到达时间，区分无记录与记录中的时间为空。
 data rows = query! {
   from(ic::CURRENT_ALARM as a)
   |> project({v:a.arrive_utc})

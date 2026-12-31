@@ -1,4 +1,4 @@
-# 抽取 113 的失效形态：未引用的顶层无界聚合。
+// 抽取 113 的失效形态：未引用的顶层无界聚合。
 data radio_peak = query! {
     from(ic::NETWORK_AP_RADIO_KPI as r)
     |> group_by({radio: r.res_id})

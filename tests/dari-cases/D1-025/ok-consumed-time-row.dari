@@ -1,4 +1,4 @@
-# 同一采样行供时间和 CPU 两处消费。隐藏时不查询，CPU 为空时仍能读取外层行的时间。
+// 同一采样行供时间和 CPU 两处消费。隐藏时不查询，CPU 为空时仍能读取外层行的时间。
 type Params = Schema({show:Bool});
 data params:Params = input();
 data rows = query! {

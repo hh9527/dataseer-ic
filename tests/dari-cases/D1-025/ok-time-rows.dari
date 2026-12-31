@@ -1,4 +1,4 @@
-# 保留时间列和排序，去掉可选行转换，单独验证时间查询。
+// 保留时间列和排序，去掉可选行转换，单独验证时间查询。
 data rows = query! {
   from(ic::DEVICE_CPU_SAMPLES as s)
   |> project({v:s.ts})

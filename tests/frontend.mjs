@@ -26,17 +26,17 @@ function parse(source) {
   assert.equal(result.text, source);
   return result;
 }
-const sample = parse('# 中文 🧭\r\ndata x = 1;\nanswer tree! { Answer [p ["中文"]] };\n');
+const sample = parse('// 中文 🧭\r\ndata x = 1; // 尾注\r\n/* 块注释\r\n   多行 */ /**/ /***/ /* a*b/c */\r\ndata label = "// /* */ #";\ndata q = 6.0 / 2.0;\nanswer tree! { Answer [p ["中文"]] }; // EOF');
 assert.deepEqual(sample.errors, []);
 const slice = (result, [start, end]) => Buffer.from(result.text).subarray(start, end).toString();
 assert.equal(slice(sample, sample.declarations[0]), 'data x = 1;');
-const broken = parse('# 中文 🧭\ndata x = ;\ndata y = 2;');
+const broken = parse('// 中文 🧭\ndata x = ;\ndata y = 2;');
 assert.equal(broken.errors.length, 1);
 const error = broken.errors[0];
-assert.equal(error.start_byte, Buffer.byteLength('# 中文 🧭\ndata x = '));
+assert.equal(error.start_byte, Buffer.byteLength('// 中文 🧭\ndata x = '));
 assert.equal(slice(broken, [error.start_byte, error.end_byte]), ';');
 assert.equal(slice(broken, broken.declarations[1]), 'data y = 2;');
-for (const source of ['data x = (1;', 'data x = "unclosed;', 'answer tree! { Answer [']) {
+for (const source of ['data x = (1;', 'data x = "unclosed;', 'answer tree! { Answer [', '# legacy comment\ndata x = 1;', 'data x = 1; /* unterminated']) {
   assert.ok(parse(source).errors.length, source);
 }
 for (const source of [
@@ -330,7 +330,7 @@ assert.match((await render(sequenceSource)).answerHtml,/值[\s\S]*(?:50%|0\.5)/)
 for (const src of ['data x = ;','data x = missing;',branch('Invalid []')]) {
   assert.equal(prove(src).artifact,null,src);
 }
-const diagnosticSource = `# 🧭 中文\r\n
+const diagnosticSource = `// 🧭 中文\r\n
 data root = round(True);
 data dependent = root + 1;
 data downstream = dependent + 1;

@@ -1,4 +1,4 @@
-# $.port.name 合法。两个下游共用 per_port 时，应仅在定义处对 $.port.device.name 报错一次，提示先用 connect 关联设备。
+// $.port.name 合法。两个下游共用 per_port 时，应仅在定义处对 $.port.device.name 报错一次，提示先用 connect 关联设备。
 data per_port = query! {
   from(ic::NETWORK_PORT as p)
   |> group_by({port:p})

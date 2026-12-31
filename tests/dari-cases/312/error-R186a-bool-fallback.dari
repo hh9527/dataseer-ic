@@ -1,4 +1,4 @@
-# 按报告中的 Bool 回退错误最小化。
+// 按报告中的 Bool 回退错误最小化。
 data ports = query! {
     from(ic::NETWORK_PORT as p)
     |> filter((starts_with(p.name, "100GE") || starts_with(p.name, "10GE")) |> unwrap_or(False))

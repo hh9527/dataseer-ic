@@ -1,4 +1,4 @@
-# 仅将时间列换成 CPU 使用率，验证同样的可选行转换。
+// 仅将时间列换成 CPU 使用率，验证同样的可选行转换。
 data rows = query! {
   from(ic::DEVICE_CPU_SAMPLES as s)
   |> project({v:s.cpu_usage})

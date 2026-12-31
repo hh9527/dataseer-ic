@@ -1,4 +1,4 @@
-# 连接的 peer 未投影 missing，应在 device_util 的 u.missing 处报错。
+// 连接的 peer 未投影 missing，应在 device_util 的 u.missing 处报错。
 data peer = query! {
   from(ic::NETWORK_INTERFACE_KPI as k)
   |> connect(deny_none(k->port) as p)

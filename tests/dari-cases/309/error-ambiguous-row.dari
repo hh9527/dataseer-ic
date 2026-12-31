@@ -1,4 +1,4 @@
-# 多节点下 $.id 有歧义，应提示用 d.id 或 s.id。
+// 多节点下 $.id 有歧义，应提示用 d.id 或 s.id。
 data hit = query! {
   from(ic::NETWORK_DEVICE as d)
   |> connect(allow_none(d->site) as s)

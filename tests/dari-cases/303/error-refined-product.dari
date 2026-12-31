@@ -1,4 +1,4 @@
-# 改名、排空和交换操作数均不改变度量，仍应拒绝乘法。
+// 改名、排空和交换操作数均不改变度量，仍应拒绝乘法。
 data rows = query! {
   from(ic::NETWORK_ONLINE_KPI as k)
   |> project({rate:k.online_rate, samples:k.online_rate_effective_count})

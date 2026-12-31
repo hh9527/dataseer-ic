@@ -11,7 +11,7 @@ export function testEditor(compiler){
   assert.equal(compiler.bridge.stats.requests,requests+1);
   return server.documents.get(uri);
  };
- const query='# 中文 🧭\r\ndata rows=query! {from(ic::NETWORK_DEVICE as d) |> project({name:d.name}) |> order_by(asc($.name)) |> top(1)};';
+ const query='// 中文 🧭\r\ndata rows=query! {from(ic::NETWORK_DEVICE as d) |> project({name:d.name}) |> order_by(asc($.name)) |> top(1)};';
  const source=query+'\nanswer tree! {Answer [Table(data=rows)]};';
  const doc=open(source);
  assert.deepEqual(diagnostics,[]);
@@ -40,7 +40,7 @@ export function testEditor(compiler){
   ['from(ic::NETWORK_DEVICE as d)','name'],
   ['from_union!(ic::AbstractDevice + ic::IsManaged, ic::ALL_DEVICES as d)','unified_status'],
  ]){
-  const draft=`# 中文 🧭\r\ndata rows=query! {${scan} |> project({v:d.})};`;
+  const draft=`// 中文 🧭\r\ndata rows=query! {${scan} |> project({v:d.})};`;
   const partial=open(draft);
   const before=compiler.bridge.stats.requests;
   const result=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(draft,draft.lastIndexOf('d.')+2)});
@@ -53,7 +53,7 @@ export function testEditor(compiler){
  const none=server.handle('textDocument/completion',{textDocument:{uri},position:positionAt(expired,expired.lastIndexOf('d.')+2)});
  assert.deepEqual(none.items,[]);
  assert.equal(compiler.bridge.stats.requests,beforeExpired);
- const broken='# 中文 🧭\ndata x = ;';
+ const broken='// 中文 🧭\ndata x = ;';
  open(broken);
  assert.deepEqual(diagnostics[0].range.start,positionAt(broken,broken.indexOf(';')));
  const draft='data row = {n:1}; data result = row.;';

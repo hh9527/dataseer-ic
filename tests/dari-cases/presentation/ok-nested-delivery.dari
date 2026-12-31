@@ -1,4 +1,4 @@
-# 同源表格位于不同层级，翻页状态应独立。未命中分支不能留下组件或实例。
+// 同源表格位于不同层级，翻页状态应独立。未命中分支不能留下组件或实例。
 data devices = query! {
     from(ic::PON_ONU as o)
     |> project({id: o.id, name: o.name})

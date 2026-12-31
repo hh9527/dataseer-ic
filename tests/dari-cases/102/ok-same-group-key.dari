@@ -1,4 +1,4 @@
-# 连接后保留分组键名 device，按设备聚合 u.util 应通过。
+// 连接后保留分组键名 device，按设备聚合 u.util 应通过。
 data peer = query! {
   from(ic::NETWORK_INTERFACE_KPI as k)
   |> connect(deny_none(k->port) as p)

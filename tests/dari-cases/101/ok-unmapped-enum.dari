@@ -1,6 +1,6 @@
-# 验证可空链路状态能区分 NULL 和未映射的枚举值。
-# 当远端 status 返回 !unmapped:status 时，静态检查通过，运行时解码失败。
-# 期望接受 NULL 和合法枚举值，拒绝未映射值并指出出错行及 status 列。
+// 验证可空链路状态能区分 NULL 和未映射的枚举值。
+// 当远端 status 返回 !unmapped:status 时，静态检查通过，运行时解码失败。
+// 期望接受 NULL 和合法枚举值，拒绝未映射值并指出出错行及 status 列。
 data links = query! {
   from(ic::PHYSICAL_LINK as l)
   |> project({status: l.status})

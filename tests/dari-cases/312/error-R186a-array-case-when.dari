@@ -1,4 +1,4 @@
-# 按报告中的数组式 case_when 最小化。
+// 按报告中的数组式 case_when 最小化。
 data ports = query! {
     from(ic::NETWORK_PORT as p)
     |> project({kind: case_when([{when: starts_with(p.name, "100GE"), then: "100GE"}])})

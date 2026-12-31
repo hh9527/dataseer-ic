@@ -21,7 +21,7 @@ export async function testScalars(compiler){
   ['time_bucket(instant_from_epoch_millis(3601000),BucketUnit::Hour)',3600000],
   ['time_bucket(instant_from_epoch_millis(3601000),BucketUnit::Hour,TimeZone("UTC"))',3600000],
  ];
- const source='# 中文 🧭\n'+cases.map(([expr],i)=>`data v${i}=${expr};`).join('\n')+
+ const source='// 中文 🧭\n'+cases.map(([expr],i)=>`data v${i}=${expr};`).join('\n')+
   'data record={v:GiB(1).convert!(Bytes)}; data rows=table([{v:MB(1000)==GB(1)}]); data noRows=is_empty(rows);'+
   `answer tree! {Answer [${cases.map((_,i)=>`UseValue(ref=v${i})`).join(',')},UseValue(ref=record.v),UseValue(ref=noRows)]};`;
  const p=compiler.checkProgram(source);

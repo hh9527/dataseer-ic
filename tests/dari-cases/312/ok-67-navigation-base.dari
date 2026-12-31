@@ -1,7 +1,7 @@
 data ctx = context! { now: Context::Now };
 data window = rolling_range(ctx.now, hours(1));
 
-# 修正写法（67_fixed.dari L27-L37）
+// 修正写法（67_fixed.dari L27-L37）
 data detail = query! {
     from(ic::SERVER_KPI as k)
     |> filter(in_range(k.ts, window))

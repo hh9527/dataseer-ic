@@ -1,4 +1,4 @@
-# 应指出 avg(avg(...)) 在同一层嵌套聚合，提示先按设备求均值，再在下游对各设备均值求平均。
+// 应指出 avg(avg(...)) 在同一层嵌套聚合，提示先按设备求均值，再在下游对各设备均值求平均。
 data stats = query! {
   from(ic::NETWORK_DEVICE_KPI as k)
   |> connect(deny_none(k->device) as d)

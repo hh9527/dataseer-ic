@@ -1,4 +1,4 @@
-# exists 只筛行，读取右列应先用 connect 绑定别名。
+// exists 只筛行，读取右列应先用 connect 绑定别名。
 data targets = query! { from(ic::NETWORK_DEVICE as t) |> project({id:t.id}) };
 data hit = query! {
   from(ic::NETWORK_DEVICE as d)

@@ -1,4 +1,4 @@
-# 应指出 exists 不接受字段加谓词，提示去掉 exists，直接用 filter(starts_with(d.name,"test"))。
+// 应指出 exists 不接受字段加谓词，提示去掉 exists，直接用 filter(starts_with(d.name,"test"))。
 data hit = query! {
   from(ic::NETWORK_DEVICE as d)
   |> filter(exists(d.name,starts_with(d.name,"test")))
