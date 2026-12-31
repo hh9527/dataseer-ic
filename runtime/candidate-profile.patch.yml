@@ -31,8 +31,6 @@
   disabled: true
 - id: ui-agent-team
   disabled: true
-- id: ui-workflow-run
-  disabled: true
 - id: terminal-controller
   disabled: true
 - id: ui-sidebar-terminal

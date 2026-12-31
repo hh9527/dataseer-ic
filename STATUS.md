@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `STATUS.md` 并推进 `vendors/lab-ontology`、`vendors/dari` 指针 |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `STATUS.md`、推进子仓指针并升级 `@deepseek-ai/dsh` 至 `0.4.0-rc.2` |
 | `vendors/lab-ontology` | `T27` | `4ede407` | 含 `41c18e3`（`ontoc` 权威 `PublicationManifest`）、`1ed0eca`（恢复 `via_members` 联合集合及 `orderable` 发布）、`4ede407`（发布 `QueryResult.ordering` 排序方向元数据） |
 | `vendors/dari` | `T27` | `3a08847` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info` 卡片与 `vocab`/`discover` 对齐）、`8c430ef`（`routes` 意图约束、风险摘要与覆盖排序）、`3a08847`（更新 `help-test`、`resource-test`、`web-hydration-test`） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,152,305 B` = `6.82 MiB`）。
+构建产物：`dist/dari_ic.wasm`（`7,152,305 B` = `6.82 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -29,6 +29,7 @@
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
 | `dari-model` 回归与阶段测试 | `vendors/dari/tests/{info-receipt-test,route-search-test,knowledge-ssot-discovery-test,phase3-vocab-info-test,phase4-routes-intent-test}.ts` | **5/5 PASS**（含合成用例与真实 `dist/dari_ic.wasm`） |
 | `dsh-plugin-dari` 全量测试 | `node vendors/dari/packages/dsh/dsh-plugin-dari/scripts/run-tests.mjs` | **36/36 PASS**（含 `help-test.ts`、`resource-test.ts`、`web-hydration-test.ts`） |
+| `dsh` 安装与启动验证 | `node --test tests/install-profile.test.mjs` + 真实 `install-profile 19999` & `run-dsh.sh` | **6/6 PASS**；`dsh@0.4.0-rc.2` frozen install 与 Web 启动零报错 |
 | 旧语法残留检查 | `grep -rn "from_union!" vendors/dari/packages/{dari-model,dsh/dsh-plugin-dari}/src/` | **0 处残留** |
 
 ## 能力套件明细（17 组 / 163 用例）

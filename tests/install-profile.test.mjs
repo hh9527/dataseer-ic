@@ -129,6 +129,7 @@ test('install-profile refreshes releases, links current bundles and preserves us
   assert.equal(yaml.split('# BEGIN dataseer-ic candidate profile').length-1,1);
   assert.match(yaml,/id: preset-chat\n  disabled: true/);
   assert(!yaml.includes('cordis-inspect-providers'));
+  assert(!yaml.includes('ui-workflow-run'));
   assert.match(yaml,/id: skill-office\n  disabled: true/);
   assert.match(yaml,/includeHarnessIdentity: false/);
   assert(!yaml.includes('id: preset-dari\n'),'The preset patch belongs to its package, not the profile patch');
@@ -168,10 +169,11 @@ test('missing release rejects installation before replacing installed assets',()
 test('deploy isolates ports, preserves workspaces and leaves releases intact on build failure',()=>{
  const f=fixture();try{
   const model=path.join(f.repo,'dist/dari_ic.wasm');
-  for(const dir of ['dist','composition','vendors/dari/telora/src','vendors/dari/grammar','vendors/lab-ontology/ontology_meta',
+  for(const dir of ['dist','scripts','composition','vendors/dari/telora/src','vendors/dari/grammar','vendors/lab-ontology/ontology_meta',
     'vendors/lab-ontology/ontology','vendors/lab-ontology/model_ic','vendors/telora/target/release']){
    fs.mkdirSync(path.join(f.repo,dir),{recursive:true});
   }
+  fs.writeFileSync(path.join(f.repo,'scripts/build-composition-onto.mjs'),"import fs from 'node:fs'; fs.writeFileSync(new URL('../dist/dari_ic.wasm', import.meta.url), 'fresh model'); const src = new URL('../vendors/lab-ontology/model_ic/domain-defaults.md', import.meta.url); if (fs.existsSync(src)) { fs.mkdirSync(new URL('../dist/dari_ic', import.meta.url), {recursive:true}); fs.copyFileSync(src, new URL('../dist/dari_ic/domain-defaults.md', import.meta.url)); }\n");
   fs.writeFileSync(model,'old model');
   const defaults=path.join(f.repo,'vendors/lab-ontology/model_ic/domain-defaults.md');
   fs.writeFileSync(defaults,'# 领域默认口径');
