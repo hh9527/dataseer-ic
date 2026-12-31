@@ -9,7 +9,7 @@
 | `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增小规模穷举 SQL 优化器等价性预言机并修复多 `WHERE` 合取 `OR` 优先级漏洞，更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
 | `vendors/lab-ontology` | `T27` | `767f026` | 含 `712f09e`（全量 `sql_ast` 与局部优化证明义务）、`767f026`（新增 `oracle_sql_optimizer.mjs` 7 族 / 1,060 用例 / 4,304 次 SQLite 实跑穷举预言机，抓出并修复 `render_select_fmt` 多 `WHERE` 合取 `OR`/`Raw` 优先级漏括号漏洞，`sql_ast_tests` 13/13） |
 | `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
-| `vendors/telora` | — | `e5de491` | 未变更 |
+| `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
 构建产物：`dist/dari_ic.wasm`（`7,802,746 B` = `7.44 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.71 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.58 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
