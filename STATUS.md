@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | Review-10 复审修复汇总、更新 `STATUS.md` 与子仓指针（未推送） |
-| `vendors/lab-ontology` | `T27` | `f21fb04` | 含 `4f1c919`（Review-10 Batch 1：验收器加固与 3 个 P0 修复）、`7d10c76`（Batch 2：`count_if` 空输入、严格签名、字面量安全 SQL、前缀排序）、`f21fb04`（Batch 3：局部化 `has_nested_exists`/`slot_hints`、`_esub` 别名去重、权威双向基数与 3 态指标授权） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 方案 A SQL 发射性能优化记录、更新 `STATUS.md` 与 `vendors/lab-ontology` 子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `53bbc9c` | 含 `4f1c919`（Review-10 Batch 1）、`7d10c76`（Batch 2）、`f21fb04`（Batch 3）、`53bbc9c`（方案 A：消除 `onto::sql` 14 处 $2^N$ `build_query_d` 重复构造、非输出辅助查询跳过独立 SQL 生成、扫描器补齐 `!string::contains` + 首字节快速短路） |
 | `vendors/dari` | `T27` | `c87ea17` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info`/`vocab`/`discover`）、`8c430ef`（`routes` 意图约束）、`3a08847`（测试对齐）、`c87ea17`（透传并展示 3 态指标 `allow_state`） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,237,171 B` = `6.90 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,238,035 B` = `6.90 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -100,6 +100,18 @@
 - **Batch 3（`f21fb04` / `c87ea17`）**：
   - #8 消除深度预算回溯：删除 `has_nested_exists_plan(..., 64)` 与 `describe_synthetic_slot_depth(..., 32)`，改为在 `RelFeatures` / `ProofCtx` 局部维护 `has_nested_exists` 与 `slot_hints`；`top_per` 派生分区槽识别 `Real` 并拒绝；修复嵌套 `FilterEdgeExists` 共用 `_esub` 导致 SQL 别名遮蔽的 Bug（改为 `_esub_<right_rel>`）。
   - #9 & #10 权威双向基数与 3 态指标授权：`ontoc` `PublicationManifest` 导出 `from_card`/`to_card` 与 `allow_declared`；`compile_model.mjs` 移除硬编码 `fromCard="Many0"`、无量纲指标挂载限制与空允许列表 `"Avg"` 兜底，输出 `allow_state`（`explicit`/`forbidden`/`inferred`/`undeclared`）；`dari-model` 透传并渲染 `allow_state`。
+
+## 编译性能基线（方案 A 优化后）
+
+环境：warm uncached，Node `v24.21.0`。
+
+| 用例 | 优化前 | 方案 A 后（`53bbc9c`） | 提速 |
+| --- | ---: | ---: | ---: |
+| 简单查询（1q + Table） | `3.6 ms` | **`3.5 ms`** | — |
+| `D2-036`（5q + pivot） | `105.8 ms` | **`36.6 ms`** | **2.9×** |
+| `D4-032` | `86.0 ms` | **`21.6 ms`** | **4.0×** |
+| `D2-035`（55 UNION ALL） | `117.9 ms` | **`64.8 ms`** | **1.8×** |
+| `exam/questions` 全量 237 题 | p50 `5.5` / mean `8.6` / p95 `21.8` / max `115.5 ms` | **p50 `5.3` / mean `6.5` / p95 `14.1` / max `36.7 ms`** | max **3.1×** |
 
 ## 已知限制与待办
 
