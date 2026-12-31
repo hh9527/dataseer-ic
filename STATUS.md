@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 恢复 `onto_ic/ic.onto` 与 `exam/questions/` 的 `model_ic` 语义化命名（6 数据集、175 字段、3 枚举类型、`main_alarms` 角色、`PowerAndSlotHealthStatus` 补 3 项，物理表列 684/684 未变），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `c9b563f` | 含 `753e212`（3 参日历时区 `time_bucket`）、`c9b563f`（将 `onto_ic/ic.onto` 及生成物对齐至 `model_ic` 语义化命名，移除死子集 `STORAGE_NON_FC`，`NETWORK_DEVICE.classification` 设为私有，同步 `verify_composition_e2e.mjs` 与 `test_authoritative_publication.mjs`） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 局部化 `resolve`/`priority`/`via` 关联的函数依赖（FD）推导，`exam/questions` 提升至 **227/237 PASS**（放行 `D1-015`、`D6-001`、`D6-015`），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `fbcc55f` | 含 `c9b563f`（语义化命名对齐）、`fbcc55f`（在 `reference.telora` 与 `proof_join.telora` 中局部化 `derive_resolve_fds`/`derive_priority_fds`/`derive_via_fds` 并统一 `LEFT JOIN` 空左侧 FD 剔除；新增 `p2_localized_boundaries` 6/6、`batch4` 4/4 与 `test_opt_soundness` #5 SQLite 实跑校验） |
 | `vendors/dari` | `T27` | `005687f` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`phase3-vocab-info-test.ts` 对齐 `datasets/fc_switch`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `f973162` | 124 份 `questions/D[1-6]/*.dari` 原位对齐至 `model_ic` 语义化命名，保留 `c2e2287` 的 `T27` 语法与 `//` 注释适配 |
 
-构建产物：`dist/dari_ic.wasm`（`7,835,171 B` = `7.47 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.77 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,844,796 B` = `7.48 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.78 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -25,11 +25,11 @@
 | Review-10 P0 反例集（#1–#3） | `node vendors/lab-ontology/scripts/test_review10_p0.mjs` | **ALL 3 P0 PASS**（隐藏分组键/`DISTINCT`、切片边界过滤、Pivot 严格绑定与重放 SQL） |
 | Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 5 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、`#5b` 3 参 `time_bucket` SQLite `dari_calendar_bucket` & UQL `date_trunc`/拒绝 `Year`、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
-| 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **4/4 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`） |
+| 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **5/5 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`、析取 `o->site` FD 推导与 `group_by(o)` 确定性输出） |
 | SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
-| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`sql_ast_tests` **14/14**、`p5_scalar_rules` **3/3**） |
+| `onto` SQL AST 与回归单测 | `telora test`（`p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests`） | **ALL PASS**（`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **4/4**、`sql_ast_tests` **14/14**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
-| `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **224/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
+| `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **227/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
@@ -70,13 +70,13 @@
 - **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法尚未开放（`expected expression, found '?'`）。
 - **1 例 `F-Acc`（`13-null/reject-unknown.dari`）**：该用例使用的是**正向等值谓词** `w.region == "West"`（而非否定）。按 `vendors/lab-ontology` 提交 `006cc96` 的 3VL 策略，正向过滤（`==, >, >=`）允许省略 `unwrap_or`（SQL 中 `UNKNOWN` 自然被筛除）；而反向/否定谓词（`!=, <, <=, !`）则由提交 `4ec589f` 降级为 Warning 提示。
 
-## IC 语料失败分类（`exam/questions`：13 例）
+## IC 语料失败分类（`exam/questions`：10 例）
 
 - **行上界（3 例）**：`D1/D1-004.dari`、`D1/D1-016.dari`、`D6/D6-013.dari`
 - **确定性排序（3 例）**：`D1/D1-021.dari`、`D1/D1-038.dari`、`D2/D2-004.dari`
-- **分组函数依赖（3 例）**：`D1/D1-015.dari`、`D6/D6-001.dari`（已通过 3 参 `time_bucket(k.ts, BucketUnit::Day, ctx.tz)`，现命中与 `D1-015`/`D6-015` 相同的优先级/回退关系 `o->site` FD 检查）、`D6/D6-015.dari`
 - **`exists` 身份匹配（1 例）**：`D2/D2-001.dari`
 - **未支持阶段 `include_empty`（1 例）**：`D5/D5-040.dari`
+- **未声明/非过滤字段（2 例）**：`D5/D5-041.dari`（`reported_device_code`）、`D5/D5-056.dari`（`slot 32` 不可过滤）
 - **Trait 字段未 `narrow`（1 例）**：`D5/D5-041.dari`
 - **不可过滤列（1 例）**：`D5/D5-056.dari`
 
