@@ -1,6 +1,6 @@
-// Build dist/dari_ic.wasm composing platform `vendors/lab-ontology/onto/` (`sql_ir`, `onto`, `ontology`),
-// IC domain `vendors/lab-ontology/onto_ic/` (staged as `model_ic`),
-// `vendors/dari/telora` (with syntax generated from `vendors/dari/grammar`), and `composition/`.
+// Build dist/dari_ic.wasm composing flattened `vendors/lab-ontology/` crates
+// (`sql_ir`, `onto`, `onto_bridge`, `daric`, `onto_ic`, with syntax generated from `dari_grammar`)
+// and composition root `composition/` (`dari_ic`).
 // Usage: node scripts/build-composition-onto.mjs
 
 import { execFileSync } from "node:child_process";
@@ -12,28 +12,24 @@ const UMBRELLA = path.resolve(path.dirname(new URL(import.meta.url).pathname), "
 const TELORA_BIN = process.env.TELORA_BIN || path.join(UMBRELLA, "vendors", "telora", "target", "release", "telora");
 const DIST_DIR = path.join(UMBRELLA, "dist");
 const OUT_WASM = path.join(DIST_DIR, "dari_ic.wasm");
-const ONTO_ROOT = path.join(UMBRELLA, "vendors", "lab-ontology", "onto");
-const ONTO_IC_ROOT = path.join(UMBRELLA, "vendors", "lab-ontology", "onto_ic");
+const LAB_ROOT = path.join(UMBRELLA, "vendors", "lab-ontology");
 
 fs.mkdirSync(DIST_DIR, { recursive: true });
 const stage = fs.mkdtempSync(path.join(DIST_DIR, ".composition-onto-"));
 const t0 = performance.now();
 
 try {
-  // 1. Copy platform crates + IC domain crate
-  for (const crate of ["sql_ir", "onto", "ontology"]) {
-    fs.cpSync(path.join(ONTO_ROOT, crate), path.join(stage, crate), { recursive: true });
+  // 1. Copy flattened platform & IC domain crates + composition root
+  for (const crate of ["sql_ir", "onto", "onto_bridge", "daric", "onto_ic"]) {
+    fs.cpSync(path.join(LAB_ROOT, crate), path.join(stage, crate), { recursive: true });
     fs.rmSync(path.join(stage, crate, ".telora-cache"), { recursive: true, force: true });
   }
-  fs.cpSync(ONTO_IC_ROOT, path.join(stage, "model_ic"), { recursive: true });
-  fs.rmSync(path.join(stage, "model_ic", ".telora-cache"), { recursive: true, force: true });
-  fs.cpSync(path.join(UMBRELLA, "vendors", "dari", "telora"), path.join(stage, "dari"), { recursive: true });
   fs.cpSync(path.join(UMBRELLA, "composition"), path.join(stage, "dari_ic"), { recursive: true });
 
-  // 2. Generate dari/src/syntax.telora from vendors/dari/grammar
+  // 2. Ensure daric/src/syntax.telora is generated from vendors/lab-ontology/dari_grammar
   const gStage = path.join(stage, ".grammar");
   fs.mkdirSync(gStage, { recursive: true });
-  fs.cpSync(path.join(UMBRELLA, "vendors", "dari", "grammar"), path.join(gStage, "dari_grammar"), { recursive: true });
+  fs.cpSync(path.join(LAB_ROOT, "dari_grammar"), path.join(gStage, "dari_grammar"), { recursive: true });
   fs.writeFileSync(
     path.join(gStage, "telora-config.json"),
     JSON.stringify({ version: 1, members: ["dari_grammar"], runtime: { requestFuel: 100000, memoryLimit: 256 } })
@@ -45,13 +41,13 @@ try {
     encoding: "utf8",
   });
   const syntaxSrc = JSON.parse(gOut.trim());
-  fs.writeFileSync(path.join(stage, "dari", "src", "syntax.telora"), syntaxSrc);
+  fs.writeFileSync(path.join(stage, "daric", "src", "syntax.telora"), syntaxSrc);
   fs.rmSync(gStage, { recursive: true, force: true });
 
   // 3. Write workspace telora-config.json
   const config = {
     version: 1,
-    members: ["sql_ir", "onto", "ontology", "model_ic", "dari", "dari_ic"],
+    members: ["sql_ir", "onto", "onto_bridge", "onto_ic", "daric", "dari_ic"],
     runtime: {
       buildtimeFuel: 2000000,
       buildtimeMemoryLimit: 256,
@@ -69,7 +65,7 @@ try {
   fs.renameSync(stagedWasm, OUT_WASM);
 
   // 5. Copy domain-defaults.md alongside artifact
-  const defaultsSrc = path.join(UMBRELLA, "vendors", "lab-ontology", "model_ic", "domain-defaults.md");
+  const defaultsSrc = path.join(LAB_ROOT, "model_ic", "domain-defaults.md");
   const defaultsDir = path.join(DIST_DIR, "dari_ic");
   if (fs.existsSync(defaultsSrc)) {
     fs.mkdirSync(defaultsDir, { recursive: true });

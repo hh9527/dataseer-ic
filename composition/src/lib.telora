@@ -1,6 +1,6 @@
-use model_ic::{published};
-use dari::{parse,queries,Input};
-use ontology::publication as publication;
+use onto_ic::{published};
+use daric::{parse,queries,Input};
+use onto_bridge::publication as publication;
 use std::array as array;
 use std::codec as codec;
 use std::http as http;
