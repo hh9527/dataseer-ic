@@ -466,7 +466,7 @@ generate-dari-syntax output: telora
     mkdir -p dist
     stage=$(mktemp -d dist/.grammar-XXXXXXXX)
     trap 'rm -rf "$stage"' EXIT
-    cp -R vendors/dari/grammar "$stage/dari_grammar"
+    cp -R vendors/lab-ontology/dari_grammar "$stage/dari_grammar"
     echo '{"version":1,"members":["dari_grammar"],"runtime":{"requestFuel":100000,"memoryLimit":256}}' > "$stage/telora-config.json"
     compiler=vendors/telora/target/release/telora
     "$compiler" -C "$stage" lock
@@ -477,25 +477,8 @@ generate-dari-syntax output: telora
 build-composition: build-host-wasm
     #!/usr/bin/env bash
     set -euo pipefail
-    mkdir -p dist
-    stage=$(mktemp -d dist/.composition-XXXXXXXX)
-    trap 'rm -rf "$stage"' EXIT
-    for crate in ontology_meta ontology model_ic; do
-      cp -R "vendors/lab-ontology/$crate" "$stage/$crate"
-    done
-    cp -R vendors/dari/telora "$stage/dari"
-    just generate-dari-syntax "$stage/dari/src/syntax.telora"
-    cp -R composition "$stage/dari_ic"
-    node -e 'const {runtime}=require("./vendors/lab-ontology/telora-config.json"); console.log(JSON.stringify({version:1,members:["ontology_meta","ontology","model_ic","dari","dari_ic"],runtime}))' > "$stage/telora-config.json"
-    vendors/telora/target/release/telora -C "$stage" lock
-    vendors/telora/target/release/telora -C "$stage/dari_ic" build dari_ic -o "$stage/dari_ic.wasm"
-    if [[ -f "$stage/model_ic/domain-defaults.md" ]]; then
-      mkdir -p dist/dari_ic
-      mv "$stage/model_ic/domain-defaults.md" dist/dari_ic/domain-defaults.md
-    else
-      rm -f dist/dari_ic/domain-defaults.md
-    fi
-    mv "$stage/dari_ic.wasm" dist/dari_ic.wasm
+    TELORA_HOST_WASM="${TELORA_HOST_WASM:-$PWD/dist/telora/telora-host.wasm}" \
+      node scripts/build-composition-onto.mjs
 
 [positional-arguments]
 test-model-proof filter='surface_rows': telora

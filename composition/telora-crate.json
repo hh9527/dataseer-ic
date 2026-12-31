@@ -1,4 +1,4 @@
 {
   "name": "dari_ic",
-  "dependencies": ["daric", "onto_ic", "onto_bridge"]
+  "dependencies": ["daric", "onto_ic", "onto"]
 }

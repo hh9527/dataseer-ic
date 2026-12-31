@@ -1,5 +1,5 @@
 // Build dist/dari_ic.wasm composing flattened `vendors/lab-ontology/` crates
-// (`sql_ir`, `onto`, `onto_bridge`, `daric`, `onto_ic`, with syntax generated from `dari_grammar`)
+// (`sql_ir`, `onto`, `daric`, `onto_ic`, with syntax generated from `dari_grammar`)
 // and composition root `composition/` (`dari_ic`).
 // Usage: node scripts/build-composition-onto.mjs
 
@@ -20,7 +20,7 @@ const t0 = performance.now();
 
 try {
   // 1. Copy flattened platform & IC domain crates + composition root
-  for (const crate of ["sql_ir", "onto", "onto_bridge", "daric", "onto_ic"]) {
+  for (const crate of ["sql_ir", "onto", "daric", "onto_ic"]) {
     fs.cpSync(path.join(LAB_ROOT, crate), path.join(stage, crate), { recursive: true });
     fs.rmSync(path.join(stage, crate, ".telora-cache"), { recursive: true, force: true });
   }
@@ -47,7 +47,7 @@ try {
   // 3. Write workspace telora-config.json
   const config = {
     version: 1,
-    members: ["sql_ir", "onto", "onto_bridge", "onto_ic", "daric", "dari_ic"],
+    members: ["sql_ir", "onto", "onto_ic", "daric", "dari_ic"],
     runtime: {
       buildtimeFuel: 2000000,
       buildtimeMemoryLimit: 256,

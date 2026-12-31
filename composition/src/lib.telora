@@ -1,6 +1,7 @@
 use onto_ic::{published};
 use daric::{parse,queries,Input};
-use onto_bridge::publication as publication;
+use daric::surface_query as q;
+use onto::publication as publication;
 use std::array as array;
 use std::codec as codec;
 use std::http as http;
@@ -19,7 +20,7 @@ impl service::TransformService for Compiler {
         } else if request.method == "dari.queries" || request.method == "dari.compile" {
             let analysis = queries(self.model,codec::decode@[Input](request.input).unwrap!(),request.method == "dari.compile");
             let batch = match analysis.batch {
-                Some(b) => publication::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
+                Some(b) => q::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
             };
             let artifact = codec::encode(analysis.artifact);
             let issues = codec::encode(analysis.issues);
@@ -40,6 +41,9 @@ impl service::TransformService for Compiler {
                 Value::Object({batch,artifact,issues,hints:codec::encode(analysis.hints),
                     parsed:codec::encode(analysis.parsed),diagnostics:codec::encode(analysis.diagnostics)})
             }
+        } else if request.method == "compile_program" {
+            let batch = q::compile_program(self.model.model, self.model.callbacks, self.model.contract_id, codec::decode@[q::Program](request.input).unwrap!());
+            q::wire_batch(batch, "type")
         } else {
             publication::dispatch(self.model, input)
         }
