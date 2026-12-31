@@ -7,12 +7,12 @@
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
 | `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `STATUS.md` 并推进 `vendors/lab-ontology`、`vendors/dari` 指针 |
-| `vendors/lab-ontology` | `T27` | `1ed0eca` | 含 `41c18e3`（`ontoc` 权威 `PublicationManifest`）、`1ed0eca`（恢复 `via_members` 联合集合及 `orderable` 发布） |
-| `vendors/dari` | `T27` | `8c430ef` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info` 卡片与 `vocab`/`discover` 对齐）、`8c430ef`（`routes` 意图约束、风险摘要与覆盖排序） |
+| `vendors/lab-ontology` | `T27` | `4ede407` | 含 `41c18e3`（`ontoc` 权威 `PublicationManifest`）、`1ed0eca`（恢复 `via_members` 联合集合及 `orderable` 发布）、`4ede407`（发布 `QueryResult.ordering` 排序方向元数据） |
+| `vendors/dari` | `T27` | `3a08847` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info` 卡片与 `vocab`/`discover` 对齐）、`8c430ef`（`routes` 意图约束、风险摘要与覆盖排序）、`3a08847`（更新 `help-test`、`resource-test`、`web-hydration-test`） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,150,505 B` = `6.82 MiB`）。
+构建产物：`dist/dari_ic.wasm`（`7,152,305 B` = `6.82 MiB`）。
 
 ## 测试总览
 
@@ -28,7 +28,7 @@
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
 | `dari-model` 回归与阶段测试 | `vendors/dari/tests/{info-receipt-test,route-search-test,knowledge-ssot-discovery-test,phase3-vocab-info-test,phase4-routes-intent-test}.ts` | **5/5 PASS**（含合成用例与真实 `dist/dari_ic.wasm`） |
-| `dsh-plugin-dari` 全量测试 | `node vendors/dari/packages/dsh/dsh-plugin-dari/scripts/run-tests.mjs` | **33/36 PASS**（失败 3 例：`help-test.ts`、`resource-test.ts`、`web-hydration-test.ts`，均为既有断言/夹具漂移） |
+| `dsh-plugin-dari` 全量测试 | `node vendors/dari/packages/dsh/dsh-plugin-dari/scripts/run-tests.mjs` | **36/36 PASS**（含 `help-test.ts`、`resource-test.ts`、`web-hydration-test.ts`） |
 | 旧语法残留检查 | `grep -rn "from_union!" vendors/dari/packages/{dari-model,dsh/dsh-plugin-dari}/src/` | **0 处残留** |
 
 ## 能力套件明细（17 组 / 163 用例）
@@ -82,8 +82,4 @@
 ## 已知限制与待办
 
 - `pnpm` 由 `mise` 管理（`v12.31.0`）；当前 `rustup` 仅安装 `x86_64-unknown-linux-gnu`（未安装 `wasm32-unknown-unknown`），因此构建 `packages/dsh` 需传入 `TELORA_HOST_WASM=dist/telora/telora-host.wasm` 复用现有宿主 wasm（或执行 `rustup target add wasm32-unknown-unknown` 从源码重编）。
-- `dsh-plugin-dari/scripts/run-tests.mjs` 剩余 3 例失败均为既有断言或夹具漂移（与 `review-4` 改造无关）：
-  - `help-test.ts:10`：旧断言仍要求帮助文档包含已废弃的 `from_union!`。
-  - `resource-test.ts:32`：旧断言正则 `/全量/` 与当前 `faq` 文档表述漂移。
-  - `web-hydration-test.ts:366`：`alarm_sequence_number` 未通过 `narrow(...)` 访问（与 `FN 312/bug-R459-site-exists.dari` 同源）。
 - `05-trait/ok-optional.dari`（可选 Trait `?` 语法）与 `D5-040`（`include_empty`）尚未进入当前已验收语法集。
