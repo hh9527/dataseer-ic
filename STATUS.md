@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 完成 `review-11.md` 全部 3 批改进（Batch A 预言机自检加固与故障注入 / Batch B P0-1 & P0-2 证明修复 / Batch C `UNION ALL` 按位置裁剪），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `2b61f76` | 含 `cd3c53c`（第二波 `measure_fanout`）、`e92c7f3`（Batch A 预言机加固 + 6/6 故障注入）、`55d602d`（Batch B P0-1 扩行左输入 `via` + P0-2 `fd::pad_right_fds`）、`2b61f76`（Batch C `UNION ALL` 按位置裁剪 + 列置换预言机） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 预言机消除前置关联静默 `Err(_) => acc`、补齐 `EXPECTED_COVERAGE` 覆盖率退化门槛与第 7 项故障注入，并将 `fdAllNullCollision > 0` 纳入 `nonVacuous`；同步恢复 `priority/L={F,T}` 16 例实跑（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `273bf1f` | 含 `e92c7f3`（Batch A）、`55d602d`（Batch B）、`2b61f76`（Batch C）、`273bf1f`（前置关联显式失败 + 覆盖率门槛 + 7/7 故障注入 + `nullCol` 门槛 + `priority/` 16 例修复） |
 | `vendors/dari` | `T27` | `52e6fb2` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts` 运行时、`editorFunctions` 与帮助条目） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `d5178aa` | 124 份 `questions/D[1-6]/*.dari` 对齐至 `model_ic` 语义化命名；`d5178aa` 将 `D5/D5-056.dari` 改用 `least`/`greatest` |
 
-构建产物：`dist/dari_ic.wasm`（`7,899,121 B` = `7.53 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7,173,470 B` = `6.84 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3,057,331 B` = `2.92 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3,116,431 B` = `2.97 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,899,121 B` = `7.53 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7,173,470 B` = `6.84 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3,057,331 B` = `2.92 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3,160,157 B` = `3.01 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -26,8 +26,8 @@
 | Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 5 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、`#5b` 3 参 `time_bucket` SQLite `dari_calendar_bucket` & UQL `date_trunc`/拒绝 `Year`、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
 | 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **7/7 PASS**（`UNION` 去重列裁剪、`DISTINCT` 后 `project`、空表无分组 `COUNT(*)`、Pivot `window_measure` 重放、析取 `o->site` FD 与 `group_by(o)`、`least`/`greatest` 对称空值传播、**#7 `UNION ALL` 列位置置换按首臂位置裁剪**） |
-| 证明体系 ↔ SQLite 声音性预言机（4 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,099/1,099 PASS**（**304** 用例：`fd_join_ref` 88/352、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 147/471；活跃见证：`fd=1412 (rep=194 nullCol=21 nonTriv=1412 dropLhs=0) uk=820 null=1740 bound=448 order=72 orderDir=84 extremum=32 measure=156 reject=39 count_if=252 golden=PASS`，**0 失败**） |
-| 证明预言机故障注入自检 | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **6/6 CAUGHT**（正例失败、负例错码、缺失 `pre_obs_sql`、丢弃全空组 `B`、多余组 `C`、重复组 `A`） |
+| 证明体系 ↔ SQLite 声音性预言机（4 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,165/1,165 PASS**（**322** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473；活跃见证：`fd=1492 (rep=212 nullCol=21 nonTriv=1492 dropLhs=0) uk=868 null=1892 bound=448 order=72 orderDir=84 extremum=32 measure=156 reject=41 count_if=252 coverage=PASS golden=PASS`，`nullCol > 0` 已纳入 `nonVacuous`，**0 失败**） |
+| 证明预言机故障注入自检 | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **7/7 CAUGHT**（正例失败、负例错码、缺失 `pre_obs_sql`、丢弃全空组 `B`、多余组 `C`、重复组 `A`、**前置关联失败导致 10 例候选整批消失**） |
 | SQL 优化器穷举等价性预言机（8 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **5,104/5,104 PASS**（**1,260** 用例、**451** 触发改写 `opt!=ref`，含 `prune` 位置置换 `308/45/1232`、`plan_linear` `420/137/1680` 与 `scalar_chain` `100/20/400`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**） |
 | `onto` SQL AST 与回归单测 | `telora test`（7 套：`p2_localized_boundaries`、`batch2_measure_proofs`、`oracle_soundness_proofs`、`sql_ast_tests`、`batch4_pivot_ref_comp_proofs`、`localized_phase9d_proofs`、`p5_scalar_rules`） | **ALL PASS**（`8/8`、`6/6`、`4/4`、`17/17`、`5/5`、`14/14`、`3/3`） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
