@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `STATUS.md`、推进子仓指针并升级 `@deepseek-ai/dsh` 至 `0.4.0-rc.2` |
-| `vendors/lab-ontology` | `T27` | `4ede407` | 含 `41c18e3`（`ontoc` 权威 `PublicationManifest`）、`1ed0eca`（恢复 `via_members` 联合集合及 `orderable` 发布）、`4ede407`（发布 `QueryResult.ordering` 排序方向元数据） |
-| `vendors/dari` | `T27` | `3a08847` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info` 卡片与 `vocab`/`discover` 对齐）、`8c430ef`（`routes` 意图约束、风险摘要与覆盖排序）、`3a08847`（更新 `help-test`、`resource-test`、`web-hydration-test`） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | Review-10 复审修复汇总、更新 `STATUS.md` 与子仓指针（未推送） |
+| `vendors/lab-ontology` | `T27` | `f21fb04` | 含 `4f1c919`（Review-10 Batch 1：验收器加固与 3 个 P0 修复）、`7d10c76`（Batch 2：`count_if` 空输入、严格签名、字面量安全 SQL、前缀排序）、`f21fb04`（Batch 3：局部化 `has_nested_exists`/`slot_hints`、`_esub` 别名去重、权威双向基数与 3 态指标授权） |
+| `vendors/dari` | `T27` | `c87ea17` | 含 `66e7ab2`（回执去漂移）、`804d375`（`info`/`vocab`/`discover`）、`8c430ef`（`routes` 意图约束）、`3a08847`（测试对齐）、`c87ea17`（透传并展示 3 态指标 `allow_state`） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,152,305 B` = `6.82 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,237,171 B` = `6.90 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -20,10 +20,14 @@
 | --- | --- | --- |
 | IC 模型知识发现与契约校验 | `node vendors/lab-ontology/onto_ic/scripts/verify_knowledge_and_contract.mjs dist/dari_ic.wasm` | **PASS**（`datasets=52, relations=119, types=118, unions=14, subsets=9, poly_refs=1, rel_paths=8, facts=3112, terms=3112, links=205`；`resolve_navigation` OK） |
 | IC 组合端到端测试 | `node vendors/lab-ontology/onto_ic/scripts/verify_composition_e2e.mjs dist/dari_ic.wasm` | **12/12 PASS** |
-| 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs` | **5/5 PASS** |
+| 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs dist/dari_ic.wasm` | **5/5 PASS** |
+| 验收器故障注入测试（Review-10 #11） | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **5+2 PASS**（拦截缺失结果、重复结果、无诊断静默拒绝等） |
+| Review-10 P0 反例集（#1–#3） | `node vendors/lab-ontology/scripts/test_review10_p0.mjs` | **ALL 3 P0 PASS**（隐藏分组键/`DISTINCT`、切片边界过滤、Pivot 严格绑定与重放 SQL） |
+| Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 4 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`） |
+| Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `check_ic_corpus.mjs` | **224/237 PASS**（`syntaxErr=0`） |
-| `tests/dari-cases` 评测集 | `check_ic_corpus.mjs` | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`） |
+| `tests/dari-cases` 评测集 | `check_ic_corpus.mjs` | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
@@ -61,13 +65,14 @@
 
 - **26 例 `F-Rej`（`[remote-row-bound]`）**：查询未声明 `fit_to_view()`、`top(n)`、`slice(n, off)` 或封闭域分组，按严格行上界策略拒绝（涉及 `01`、`03`、`04`、`05`、`06`、`07`、`08`、`10`、`11`、`13`、`14`、`17` 组）。
 - **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法尚未开放（`expected expression, found '?'`）。
-- **1 例 `F-Acc`（`13-null/reject-unknown.dari`）**：按 3VL 设计决策，可空否定谓词当前为 Warning 而非 Error。
+- **1 例 `F-Acc`（`13-null/reject-unknown.dari`）**：该用例使用的是**正向等值谓词** `w.region == "West"`（而非否定）。按 `vendors/lab-ontology` 提交 `006cc96` 的 3VL 策略，正向过滤（`==, >, >=`）允许省略 `unwrap_or`（SQL 中 `UNKNOWN` 自然被筛除）；而反向/否定谓词（`!=, <, <=, !`）则由提交 `4ec589f` 降级为 Warning 提示。
 
 ## IC 语料失败分类（`exam/questions`：13 例）
 
 - **行上界（3 例）**：`D1/D1-004.dari`、`D1/D1-016.dari`、`D6/D6-013.dari`
 - **确定性排序（3 例）**：`D1/D1-021.dari`、`D1/D1-038.dari`、`D2/D2-004.dari`
-- **分组函数依赖（3 例）**：`D1/D1-015.dari`、`D6/D6-001.dari`、`D6/D6-015.dari`
+- **分组函数依赖（2 例）**：`D1/D1-015.dari`、`D6/D6-015.dari`
+- **`time_bucket` 时区参数（1 例）**：`D6/D6-001.dari`（严格拒绝 3 参 `time_bucket(ts, BucketUnit::..., tz)`，当前仅支持 2 参 UTC 签名）
 - **`exists` 身份匹配（1 例）**：`D2/D2-001.dari`
 - **未支持阶段 `include_empty`（1 例）**：`D5/D5-040.dari`
 - **Trait 字段未 `narrow`（1 例）**：`D5/D5-041.dari`
@@ -80,7 +85,24 @@
 - `info` 与 `vocab` / `discover`：`dari_kg_info` 支持 `detail?: "brief" | "full"`；`Measure` 展示声明允许归约、无 `sum` 提示、可加轴非自动授权提示与同指标其他提供方；`vocab` 保留完整 `metric`、带范围角色及短枚举业务值（`up`/`on`/`off`），`discover` 支持按 `metric` 与导航角色发现。
 - `routes` 意图约束：`dari_kg_routes` 支持 `intent?: "filter_source" | "read_target" | "count_target"` 与 `preserve_source?: boolean`，对冲突参数返回 `route-invalid-arguments`；区分 `已建模` / `明确无此关系` / `尚未建模`（未建模禁止用于 `!exists` 证明）；`count_target + preserve_source: true` 警示 `allow_none` 后直接 `count()` 的误计风险且不编造未验证保零模板。
 
+## `review-10` 关键修复汇总
+
+- **Batch 1（`4f1c919`）**：
+  - #11 验收器加固：`run_capability_cases.mjs` 移除缺失结果空对象兜底，区分缺失/重复/无诊断静默拒绝与错误码/位置/SQL/绑定校验。
+  - P0 #1 隐藏分组键：`proof_reduction.telora` 仅在 `kept_base`（含固定槽）能函数决定原 `groups` 时发布唯一键与派生 FD，防止伪唯一键消除所需 `DISTINCT`。
+  - P0 #2 切片边界：`sql.telora` 中 `OrderBy`、`FilterInRange`、`FilterScalar`、`Filter*Exists` 统一改走 `wrap_query_for_slice_stage`，避免谓词穿透 `LIMIT/OFFSET`。
+  - P0 #3 Pivot 排名凭证：收紧绑定校验（方向/评分名/目标/实参个数），由 `pack_pivot_sql` 直接消费 `pivot_compiled` 权威重放 SQL，移除硬编码 `SUM(pivot_value) DESC`。
+- **Batch 2（`7d10c76`）**：
+  - #4 `count_if` 空输入：`COUNT(CASE WHEN ... THEN 1 ELSE NULL END)` 保证空输入/全假/全 `UNKNOWN` 返回 `0`，并统一 UQL 未分组计数的 `COALESCE(..., 0)` 包装。
+  - #5 调用签名 arity：收紧 `time_bucket`（仅 2 参 UTC）、`fixed_bucket`（3–4 参）、`count_if`、`asc`/`desc`、`nth`、`slice`、`distinct`、`fit_to_view`、`deny_none`/`allow_none`/`is_some`/`is_none` 参数个数校验并定位多余实参。
+  - #6 字面量安全 SQL 与结构化 AST 引用：扫描器跳过 `'...'`（含 `''` 转义）和 `"..."`（含 `""` 转义）；`extract_referenced_now` 仅在存在 `CAST(? AS INTEGER)` 时消歧时钟；`referenced_later` 改为结构化 `ref` 节点遍历（不再匹配字符串字面量或子串）。
+  - #7 前缀排序与并列探针：`result_ordering` 改为严格沿 `rel.features.order_slots` 前缀输出，遇到首个不可见排序列即停止；`top_probe` 禁止猜测物理列名或静默丢弃业务并列键。
+- **Batch 3（`f21fb04` / `c87ea17`）**：
+  - #8 消除深度预算回溯：删除 `has_nested_exists_plan(..., 64)` 与 `describe_synthetic_slot_depth(..., 32)`，改为在 `RelFeatures` / `ProofCtx` 局部维护 `has_nested_exists` 与 `slot_hints`；`top_per` 派生分区槽识别 `Real` 并拒绝；修复嵌套 `FilterEdgeExists` 共用 `_esub` 导致 SQL 别名遮蔽的 Bug（改为 `_esub_<right_rel>`）。
+  - #9 & #10 权威双向基数与 3 态指标授权：`ontoc` `PublicationManifest` 导出 `from_card`/`to_card` 与 `allow_declared`；`compile_model.mjs` 移除硬编码 `fromCard="Many0"`、无量纲指标挂载限制与空允许列表 `"Avg"` 兜底，输出 `allow_state`（`explicit`/`forbidden`/`inferred`/`undeclared`）；`dari-model` 透传并渲染 `allow_state`。
+
 ## 已知限制与待办
 
 - `pnpm` 由 `mise` 管理（`v12.31.0`）；当前 `rustup` 仅安装 `x86_64-unknown-linux-gnu`（未安装 `wasm32-unknown-unknown`），因此构建 `packages/dsh` 需传入 `TELORA_HOST_WASM=dist/telora/telora-host.wasm` 复用现有宿主 wasm（或执行 `rustup target add wasm32-unknown-unknown` 从源码重编）。
 - `05-trait/ok-optional.dari`（可选 Trait `?` 语法）与 `D5-040`（`include_empty`）尚未进入当前已验收语法集。
+- `D6/D6-001.dari` 与 `312/bug-R93-pivot-detail-columns.dari` 使用 3 参 `time_bucket(..., tz)`，当前按 `review-10 #5` 严格拒绝（仅支持 2 参 UTC 签名）；如需支持本地自然日桶须补齐时区桶语义与 SQL 发射。
