@@ -6,28 +6,28 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 开放 `PHYSICAL_LINK` 4 个无序端点对派生键的 `policy(filter, group, sort)`（`D5-056` 通过，`exam/questions` 达 **228/237**），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `a84cbb4` | 含 `fbcc55f`（局部化 FD 推导）、`b3a6fbe`（诊断替换裸 `slot <N>`）、`a84cbb4`（`PHYSICAL_LINK.endpoint_device_{low,high,id_low,id_high}` 开放 `filter`/`sort`） |
-| `vendors/dari` | `T27` | `005687f` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`phase3-vocab-info-test.ts` 对齐 `datasets/fc_switch`） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `least`/`greatest` 标量算子、开放 `group_by` 通用标量键与 `filter` 标量比较、修复串联 `ProjectScalars` 漏包装 Bug、移除 `PHYSICAL_LINK` 4 个 `endpoint_device_*` 计算列并改写 `D5-056`（更新 `STATUS.md` 与子仓指针，本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `df8d120` | 含 `fbcc55f`（局部化 FD 推导）、`b3a6fbe`（诊断替换裸 `slot <N>`）、`a84cbb4`、`df8d120`（`least`/`greatest` 算子 + 通用 `group_by` 标量键 + `sql.telora` `wrap_scalar=True` 修复 + 删除 `endpoint_device_*` 计算列并给 `{a,z}_device_{id,name}` 补 `group`） |
+| `vendors/dari` | `T27` | `52e6fb2` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts` 运行时、`editorFunctions` 与帮助条目） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
-| `exam` | `T27` | `f973162` | 124 份 `questions/D[1-6]/*.dari` 原位对齐至 `model_ic` 语义化命名，保留 `c2e2287` 的 `T27` 语法与 `//` 注释适配 |
+| `exam` | `T27` | `d5178aa` | 124 份 `questions/D[1-6]/*.dari` 对齐至 `model_ic` 语义化命名；`d5178aa` 将 `D5/D5-056.dari` 改用 `least`/`greatest` |
 
-构建产物：`dist/dari_ic.wasm`（`7,853,723 B` = `7.49 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.78 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,876,030 B` = `7.51 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.82 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.62 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
 | 套件 | 命令 | 结果 |
 | --- | --- | --- |
-| IC 模型知识发现与契约校验 | `node vendors/lab-ontology/onto_ic/scripts/verify_knowledge_and_contract.mjs dist/dari_ic.wasm` | **PASS**（`datasets=51, relations=119, types=118, unions=14, subsets=8, poly_refs=1, rel_paths=8, facts=3052, terms=3052, links=200`；`resolve_navigation` OK） |
+| IC 模型知识发现与契约校验 | `node vendors/lab-ontology/onto_ic/scripts/verify_knowledge_and_contract.mjs dist/dari_ic.wasm` | **PASS**（`datasets=51, relations=119, types=118, unions=14, subsets=8, poly_refs=1, rel_paths=8, facts=3028, terms=3028, links=200`；`resolve_navigation` OK） |
 | IC 组合端到端测试 | `node vendors/lab-ontology/onto_ic/scripts/verify_composition_e2e.mjs dist/dari_ic.wasm` | **12/12 PASS** |
 | 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs dist/dari_ic.wasm` | **5/5 PASS** |
 | 验收器故障注入测试（Review-10 #11） | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **5+2 PASS**（拦截缺失结果、重复结果、无诊断静默拒绝等） |
 | Review-10 P0 反例集（#1–#3） | `node vendors/lab-ontology/scripts/test_review10_p0.mjs` | **ALL 3 P0 PASS**（隐藏分组键/`DISTINCT`、切片边界过滤、Pivot 严格绑定与重放 SQL） |
 | Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 5 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、`#5b` 3 参 `time_bucket` SQLite `dari_calendar_bucket` & UQL `date_trunc`/拒绝 `Year`、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
-| 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **5/5 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`、析取 `o->site` FD 推导与 `group_by(o)` 确定性输出） |
+| 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **6/6 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`、析取 `o->site` FD 推导与 `group_by(o)`、**`least`/`greatest` 对称空值传播与无序端点对分组/筛选**） |
 | SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
-| `onto` SQL AST 与回归单测 | `telora test`（`p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests`） | **ALL PASS**（`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **5/5**、`sql_ast_tests` **14/14**） |
+| `onto` SQL AST 与回归单测 | `telora test`（`p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **5/5**、`sql_ast_tests` **15/15**、`p5_scalar_rules` **3/3**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **228/237 PASS**（parity **237/237**，**374** 条 SQL **`badBalance=0`**） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
@@ -35,7 +35,7 @@
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
 | `dari-model` 回归与阶段测试 | `vendors/dari/tests/{info-receipt-test,route-search-test,knowledge-ssot-discovery-test,phase3-vocab-info-test,phase4-routes-intent-test}.ts` | **5/5 PASS**（含合成用例与真实 `dist/dari_ic.wasm`） |
-| `dsh-plugin-dari` 全量测试 | `node vendors/dari/packages/dsh/dsh-plugin-dari/scripts/run-tests.mjs` | **36/36 PASS**（含 `help-test.ts`、`resource-test.ts`、`web-hydration-test.ts`） |
+| `dsh-plugin-dari` 全量测试 | `node vendors/dari/packages/dsh/dsh-plugin-dari/scripts/run-tests.mjs` | **35/36 PASS**（`web-hydration-test.ts` 含既有旧字段名 `a.csn` 待对齐） |
 | `dsh` 安装与启动验证 | `node --test tests/install-profile.test.mjs` + 真实 `install-profile 19999` & `run-dsh.sh` | **6/6 PASS**；`dsh@0.4.0-rc.2` frozen install 与 Web 启动零报错 |
 | 旧语法残留检查 | `grep -rn "from_union!" vendors/dari/packages/{dari-model,dsh/dsh-plugin-dari}/src/` | **0 处残留** |
 
