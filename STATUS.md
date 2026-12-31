@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增小规模穷举 SQL 优化器等价性预言机并修复多 `WHERE` 合取 `OR` 优先级漏洞，更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `767f026` | 含 `712f09e`（全量 `sql_ast` 与局部优化证明义务）、`767f026`（新增 `oracle_sql_optimizer.mjs` 7 族 / 1,060 用例 / 4,304 次 SQLite 实跑穷举预言机，抓出并修复 `render_select_fmt` 多 `WHERE` 合取 `OR`/`Raw` 优先级漏括号漏洞，`sql_ast_tests` 13/13） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 支持 3 参数日历时区 `time_bucket(ts, unit, zone)`（SQLite `dari_calendar_bucket` / UQL `date_trunc`，严格校验非空 `TimeZone`），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `753e212` | 含 `712f09e`（全量 `sql_ast` 与局部优化证明义务）、`767f026`（`oracle_sql_optimizer.mjs` 7 族穷举预言机与多 `WHERE` 合取 `OR` 优先级修复）、`753e212`（新增 `LogicalOp::ZonedBucket` 与 `ScalarExpr::ZonedBucket`，支持 3 参日历时区 `time_bucket(ts, unit, zone)`，`Sqlite` `dari_calendar_bucket` / `Uql` `date_trunc`，严格非空 `TimeZone`，`sql_ast_tests` 14/14） |
 | `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,802,746 B` = `7.44 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.71 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.58 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,861,609 B` = `7.50 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.77 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -23,11 +23,11 @@
 | 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs dist/dari_ic.wasm` | **5/5 PASS** |
 | 验收器故障注入测试（Review-10 #11） | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **5+2 PASS**（拦截缺失结果、重复结果、无诊断静默拒绝等） |
 | Review-10 P0 反例集（#1–#3） | `node vendors/lab-ontology/scripts/test_review10_p0.mjs` | **ALL 3 P0 PASS**（隐藏分组键/`DISTINCT`、切片边界过滤、Pivot 严格绑定与重放 SQL） |
-| Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 4 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
+| Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 5 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、`#5b` 3 参 `time_bucket` SQLite `dari_calendar_bucket` & UQL `date_trunc`/拒绝 `Year`、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
 | 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **4/4 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`） |
 | SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
-| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + 18 个回归套件 + `ontoc_e2e`） | **ALL PASS**（`sql_ast_tests` **13/13**、18/18 回归套件 0 失败、`ontoc_e2e` **10/10**） |
+| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`sql_ast_tests` **14/14**、`p5_scalar_rules` **3/3**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **224/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
@@ -74,8 +74,7 @@
 
 - **行上界（3 例）**：`D1/D1-004.dari`、`D1/D1-016.dari`、`D6/D6-013.dari`
 - **确定性排序（3 例）**：`D1/D1-021.dari`、`D1/D1-038.dari`、`D2/D2-004.dari`
-- **分组函数依赖（2 例）**：`D1/D1-015.dari`、`D6/D6-015.dari`
-- **`time_bucket` 时区参数（1 例）**：`D6/D6-001.dari`（严格拒绝 3 参 `time_bucket(ts, BucketUnit::..., tz)`，当前仅支持 2 参 UTC 签名）
+- **分组函数依赖（3 例）**：`D1/D1-015.dari`、`D6/D6-001.dari`（已通过 3 参 `time_bucket(k.ts, BucketUnit::Day, ctx.tz)`，现命中与 `D1-015`/`D6-015` 相同的优先级/回退关系 `o->site` FD 检查）、`D6/D6-015.dari`
 - **`exists` 身份匹配（1 例）**：`D2/D2-001.dari`
 - **未支持阶段 `include_empty`（1 例）**：`D5/D5-040.dari`
 - **Trait 字段未 `narrow`（1 例）**：`D5/D5-041.dari`
