@@ -6,19 +6,19 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 支持 3 参数日历时区 `time_bucket(ts, unit, zone)`（SQLite `dari_calendar_bucket` / UQL `date_trunc`，严格校验非空 `TimeZone`），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `753e212` | 含 `712f09e`（全量 `sql_ast` 与局部优化证明义务）、`767f026`（`oracle_sql_optimizer.mjs` 7 族穷举预言机与多 `WHERE` 合取 `OR` 优先级修复）、`753e212`（新增 `LogicalOp::ZonedBucket` 与 `ScalarExpr::ZonedBucket`，支持 3 参日历时区 `time_bucket(ts, unit, zone)`，`Sqlite` `dari_calendar_bucket` / `Uql` `date_trunc`，严格非空 `TimeZone`，`sql_ast_tests` 14/14） |
-| `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 恢复 `onto_ic/ic.onto` 与 `exam/questions/` 的 `model_ic` 语义化命名（6 数据集、175 字段、3 枚举类型、`main_alarms` 角色、`PowerAndSlotHealthStatus` 补 3 项，物理表列 684/684 未变），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `c9b563f` | 含 `753e212`（3 参日历时区 `time_bucket`）、`c9b563f`（将 `onto_ic/ic.onto` 及生成物对齐至 `model_ic` 语义化命名，移除死子集 `STORAGE_NON_FC`，`NETWORK_DEVICE.classification` 设为私有，同步 `verify_composition_e2e.mjs` 与 `test_authoritative_publication.mjs`） |
+| `vendors/dari` | `T27` | `005687f` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`phase3-vocab-info-test.ts` 对齐 `datasets/fc_switch`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
-| `exam` | `T27` | `c2e2287` | 未变更 |
+| `exam` | `T27` | `f973162` | 124 份 `questions/D[1-6]/*.dari` 原位对齐至 `model_ic` 语义化命名，保留 `c2e2287` 的 `T27` 语法与 `//` 注释适配 |
 
-构建产物：`dist/dari_ic.wasm`（`7,861,609 B` = `7.50 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.77 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,835,171 B` = `7.47 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.77 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
 | 套件 | 命令 | 结果 |
 | --- | --- | --- |
-| IC 模型知识发现与契约校验 | `node vendors/lab-ontology/onto_ic/scripts/verify_knowledge_and_contract.mjs dist/dari_ic.wasm` | **PASS**（`datasets=52, relations=119, types=118, unions=14, subsets=9, poly_refs=1, rel_paths=8, facts=3112, terms=3112, links=205`；`resolve_navigation` OK） |
+| IC 模型知识发现与契约校验 | `node vendors/lab-ontology/onto_ic/scripts/verify_knowledge_and_contract.mjs dist/dari_ic.wasm` | **PASS**（`datasets=51, relations=119, types=118, unions=14, subsets=8, poly_refs=1, rel_paths=8, facts=3052, terms=3052, links=200`；`resolve_navigation` OK） |
 | IC 组合端到端测试 | `node vendors/lab-ontology/onto_ic/scripts/verify_composition_e2e.mjs dist/dari_ic.wasm` | **12/12 PASS** |
 | 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs dist/dari_ic.wasm` | **5/5 PASS** |
 | 验收器故障注入测试（Review-10 #11） | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **5+2 PASS**（拦截缺失结果、重复结果、无诊断静默拒绝等） |
@@ -30,7 +30,7 @@
 | `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`sql_ast_tests` **14/14**、`p5_scalar_rules` **3/3**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **224/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
-| `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
+| `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
