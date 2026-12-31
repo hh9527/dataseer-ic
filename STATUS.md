@@ -6,8 +6,8 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 预言机消除前置关联静默 `Err(_) => acc`、补齐 `EXPECTED_COVERAGE` 覆盖率退化门槛与第 7 项故障注入，并将 `fdAllNullCollision > 0` 纳入 `nonVacuous`；同步恢复 `priority/L={F,T}` 16 例实跑（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `273bf1f` | 含 `e92c7f3`（Batch A）、`55d602d`（Batch B）、`2b61f76`（Batch C）、`273bf1f`（前置关联显式失败 + 覆盖率门槛 + 7/7 故障注入 + `nullCol` 门槛 + `priority/` 16 例修复） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 推进能力套件至 **162/163**（26 例补齐显式 `order_by` + 行上界、`13-null/reject-unknown.dari` 对齐当前 3VL 规范，仅剩暂缓的 `05-trait/ok-optional.dari`）（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `15e81d5` | 含 `273bf1f`（预言机覆盖率门槛 + 7/7 故障注入）、`15e81d5`（能力套件 26 份 `.dari` 补齐确定性排序与上界 + `13-null/expected.json` 对齐 3VL，达 **162/163**） |
 | `vendors/dari` | `T27` | `52e6fb2` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts` 运行时、`editorFunctions` 与帮助条目） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `d5178aa` | 124 份 `questions/D[1-6]/*.dari` 对齐至 `model_ic` 语义化命名；`d5178aa` 将 `D5/D5-056.dari` 改用 `least`/`greatest` |
@@ -30,7 +30,7 @@
 | 证明预言机故障注入自检 | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **7/7 CAUGHT**（正例失败、负例错码、缺失 `pre_obs_sql`、丢弃全空组 `B`、多余组 `C`、重复组 `A`、**前置关联失败导致 10 例候选整批消失**） |
 | SQL 优化器穷举等价性预言机（8 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **5,104/5,104 PASS**（**1,260** 用例、**451** 触发改写 `opt!=ref`，含 `prune` 位置置换 `308/45/1232`、`plan_linear` `420/137/1680` 与 `scalar_chain` `100/20/400`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**） |
 | `onto` SQL AST 与回归单测 | `telora test`（7 套：`p2_localized_boundaries`、`batch2_measure_proofs`、`oracle_soundness_proofs`、`sql_ast_tests`、`batch4_pivot_ref_comp_proofs`、`localized_phase9d_proofs`、`p5_scalar_rules`） | **ALL PASS**（`8/8`、`6/6`、`4/4`、`17/17`、`5/5`、`14/14`、`3/3`） |
-| 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
+| 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **162/163 匹配**（`OK-Acc=101, OK-Rej=61, F-Rej=1, F-Acc=0, BlkQ=0, BlkO=0`；**16/17 组全绿**；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **227/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**；新增 1 例真实声音性拒绝 `D1/D1-019.dari`） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
@@ -45,32 +45,31 @@
 
 | 分组 | Total | OK-Acc | OK-Rej | F-Rej | F-Acc | BlkQ | BlkO |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `01-dataset` | 6 | 2 | 3 | 1 | 0 | 0 | 0 |
+| `01-dataset` | 6 | 3 | 3 | 0 | 0 | 0 | 0 |
 | `02-subset` | 5 | 4 | 1 | 0 | 0 | 0 | 0 |
-| `03-extension` | 5 | 0 | 2 | 3 | 0 | 0 | 0 |
-| `04-unionset` | 5 | 3 | 1 | 1 | 0 | 0 | 0 |
-| `05-trait` | 6 | 1 | 2 | 3 | 0 | 0 | 0 |
-| `06-relation` | 8 | 2 | 2 | 4 | 0 | 0 | 0 |
-| `07-dimension` | 5 | 1 | 2 | 2 | 0 | 0 | 0 |
-| `08-measure` | 7 | 1 | 3 | 3 | 0 | 0 | 0 |
+| `03-extension` | 5 | 3 | 2 | 0 | 0 | 0 | 0 |
+| `04-unionset` | 5 | 4 | 1 | 0 | 0 | 0 | 0 |
+| `05-trait` | 6 | 3 | 2 | 1 | 0 | 0 | 0 |
+| `06-relation` | 8 | 6 | 2 | 0 | 0 | 0 | 0 |
+| `07-dimension` | 5 | 3 | 2 | 0 | 0 | 0 | 0 |
+| `08-measure` | 7 | 4 | 3 | 0 | 0 | 0 | 0 |
 | `09-term` | 8 | 5 | 3 | 0 | 0 | 0 | 0 |
-| `10-units` | 6 | 2 | 3 | 1 | 0 | 0 | 0 |
-| `11-time` | 8 | 4 | 2 | 2 | 0 | 0 | 0 |
+| `10-units` | 6 | 3 | 3 | 0 | 0 | 0 | 0 |
+| `11-time` | 8 | 6 | 2 | 0 | 0 | 0 | 0 |
 | `12-order` | 6 | 5 | 1 | 0 | 0 | 0 | 0 |
-| `13-null` | 5 | 3 | 0 | 1 | 1 | 0 | 0 |
-| `14-grain` | 5 | 0 | 3 | 2 | 0 | 0 | 0 |
+| `13-null` | 5 | 5 | 0 | 0 | 0 | 0 | 0 |
+| `14-grain` | 5 | 2 | 3 | 0 | 0 | 0 | 0 |
 | `15-tree-types` | 36 | 18 | 18 | 0 | 0 | 0 | 0 |
 | `16-result-metadata` | 26 | 13 | 13 | 0 | 0 | 0 | 0 |
-| `17-uql` | 16 | 10 | 2 | 4 | 0 | 0 | 0 |
-| **TOTAL** | **163** | **74** | **61** | **27** | **1** | **0** | **0** |
+| `17-uql` | 16 | 14 | 2 | 0 | 0 | 0 | 0 |
+| **TOTAL** | **163** | **101** | **61** | **1** | **0** | **0** | **0** |
 
 说明：`reject span hits=41/61`，`17-uql length-cases: 10/10`。
 
-### 28 例不匹配归类
+### 唯一剩余不匹配（1 例）
 
-- **26 例 `F-Rej`（`[remote-row-bound]`）**：查询未声明 `fit_to_view()`、`top(n)`、`slice(n, off)` 或封闭域分组，按严格行上界策略拒绝（涉及 `01`、`03`、`04`、`05`、`06`、`07`、`08`、`10`、`11`、`13`、`14`、`17` 组）。
-- **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法尚未开放（`expected expression, found '?'`）。
-- **1 例 `F-Acc`（`13-null/reject-unknown.dari`）**：该用例使用的是**正向等值谓词** `w.region == "West"`（而非否定）。按 `vendors/lab-ontology` 提交 `006cc96` 的 3VL 策略，正向过滤（`==, >, >=`）允许省略 `unwrap_or`（SQL 中 `UNKNOWN` 自然被筛除）；而反向/否定谓词（`!=, <, <=, !`）则由提交 `4ec589f` 降级为 Warning 提示。
+- **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法（`narrow(depot::Place + ?depot::Regional)`）暂未开放（`expected expression, found '?'`），按约定保留为待支持项。
+- （注：原 26 例 `[remote-row-bound]` 已保留生产严格 `require_bound=true`，在对应 `.dari` 中补齐显式确定性 `order_by` 与 `fit_to_view()`/`top(10)`；原 `13-null/reject-unknown.dari` 已按当前 3VL 规范——正向等值放行、反向/否定给 Warning——同步更新 `13-null/expected.json`。）
 
 ## IC 语料失败分类（`exam/questions`：10 例）
 
