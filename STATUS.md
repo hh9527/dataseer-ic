@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 诊断信息输出真实 `DS.field` 名称替代裸内部 `slot <N>`（`D5-056` 现报 `PHYSICAL_LINK.endpoint_device_id_low`），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `b3a6fbe` | 含 `fbcc55f`（局部化 FD 推导）、`b3a6fbe`（新增 `proof_context::slot_display_name` 并在 `proof.telora` 诊断中替换裸 `slot <N>`，`batch4` 5/5） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 开放 `PHYSICAL_LINK` 4 个无序端点对派生键的 `policy(filter, group, sort)`（`D5-056` 通过，`exam/questions` 达 **228/237**），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `a84cbb4` | 含 `fbcc55f`（局部化 FD 推导）、`b3a6fbe`（诊断替换裸 `slot <N>`）、`a84cbb4`（`PHYSICAL_LINK.endpoint_device_{low,high,id_low,id_high}` 开放 `filter`/`sort`） |
 | `vendors/dari` | `T27` | `005687f` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`phase3-vocab-info-test.ts` 对齐 `datasets/fc_switch`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `f973162` | 124 份 `questions/D[1-6]/*.dari` 原位对齐至 `model_ic` 语义化命名，保留 `c2e2287` 的 `T27` 语法与 `//` 注释适配 |
 
-构建产物：`dist/dari_ic.wasm`（`7,851,054 B` = `7.49 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.78 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,853,723 B` = `7.49 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.78 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.61 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -29,7 +29,7 @@
 | SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
 | `onto` SQL AST 与回归单测 | `telora test`（`p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests`） | **ALL PASS**（`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **5/5**、`sql_ast_tests` **14/14**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
-| `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **227/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
+| `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **228/237 PASS**（parity **237/237**，**374** 条 SQL **`badBalance=0`**） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
@@ -70,15 +70,13 @@
 - **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法尚未开放（`expected expression, found '?'`）。
 - **1 例 `F-Acc`（`13-null/reject-unknown.dari`）**：该用例使用的是**正向等值谓词** `w.region == "West"`（而非否定）。按 `vendors/lab-ontology` 提交 `006cc96` 的 3VL 策略，正向过滤（`==, >, >=`）允许省略 `unwrap_or`（SQL 中 `UNKNOWN` 自然被筛除）；而反向/否定谓词（`!=, <, <=, !`）则由提交 `4ec589f` 降级为 Warning 提示。
 
-## IC 语料失败分类（`exam/questions`：10 例）
+## IC 语料失败分类（`exam/questions`：9 例）
 
 - **行上界（3 例）**：`D1/D1-004.dari`、`D1/D1-016.dari`、`D6/D6-013.dari`
 - **确定性排序（3 例）**：`D1/D1-021.dari`、`D1/D1-038.dari`、`D2/D2-004.dari`
 - **`exists` 身份匹配（1 例）**：`D2/D2-001.dari`
 - **未支持阶段 `include_empty`（1 例）**：`D5/D5-040.dari`
-- **未声明/非过滤字段（2 例）**：`D5/D5-041.dari`（`reported_device_code`）、`D5/D5-056.dari`（`PHYSICAL_LINK.endpoint_device_id_low` 不可过滤）
-- **Trait 字段未 `narrow`（1 例）**：`D5/D5-041.dari`
-- **不可过滤列（1 例）**：`D5/D5-056.dari`
+- **未声明字段 / Trait 未 `narrow`（1 例）**：`D5/D5-041.dari`（`reported_device_code`）
 
 ## 权威发布与 `review-4` 验证点
 
