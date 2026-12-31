@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `dari.check`/`dari.analyze` `checkOnly` 模式、更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `71c4308` | 含 `53bbc9c`（方案 A）、`4fb418c`（7 处 SQL 后处理下沉至 `onto::sql`）、`71c4308`（`checkOnly` 模式：纯 `check` 跳过 SQL 生成与 `pack_pivot_sql`，保留 `collect_plan_params_cfg` 精确收集参数与时钟校验） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 升级 `onto::sql_ast` 递归 SQL AST 基座、更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `02ab3df` | 含 `53bbc9c`（方案 A）、`4fb418c`（7 处 SQL 后处理下沉至 `onto::sql`）、`71c4308`（`checkOnly` 模式）、`02ab3df`（新增轻量递归 `onto::sql_ast` + `optimize` 钩子 + 单遍 `fmt::Fmt` 渲染，`sql.telora`/`reference.telora`/`pair.telora` 全量迁移，新增 `sql_ast_tests` 7/7） |
 | `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,275,970 B` = `6.94 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,370,345 B` = `7.03 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.29 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -101,19 +101,19 @@
   - #8 消除深度预算回溯：删除 `has_nested_exists_plan(..., 64)` 与 `describe_synthetic_slot_depth(..., 32)`，改为在 `RelFeatures` / `ProofCtx` 局部维护 `has_nested_exists` 与 `slot_hints`；`top_per` 派生分区槽识别 `Real` 并拒绝；修复嵌套 `FilterEdgeExists` 共用 `_esub` 导致 SQL 别名遮蔽的 Bug（改为 `_esub_<right_rel>`）。
   - #9 & #10 权威双向基数与 3 态指标授权：`ontoc` `PublicationManifest` 导出 `from_card`/`to_card` 与 `allow_declared`；`compile_model.mjs` 移除硬编码 `fromCard="Many0"`、无量纲指标挂载限制与空允许列表 `"Avg"` 兜底，输出 `allow_state`（`explicit`/`forbidden`/`inferred`/`undeclared`）；`dari-model` 透传并渲染 `allow_state`。
 
-## 编译性能基线（`checkOnly` 跳过 SQL 生成后）
+## 编译性能基线（`checkOnly` 与 `onto::sql_ast` 后）
 
 环境：warm uncached，Node `v24.21.0`。
 
-| 用例 | 原始基线 | 方案 A（`53bbc9c`） | 下沉后（`4fb418c`） | `checkOnly`（`71c4308`） | 较基线提速 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 简单查询（1q + Table） | `3.6 ms` | `3.5 ms` | p50 `3.2` / mean `3.3 ms` | **p50 `1.9` / mean `2.0 ms`** | **1.9×** |
-| `D2-036`（5q + pivot） | `105.8 ms` | `36.6 ms` | min `33.4` / p50 `41.4` / mean `41.6 ms` | **p50 `11.0` / mean `11.1 ms`** | **9.6×** |
-| `D4-032` | `86.0 ms` | `21.6 ms` | min `19.7` / p50 `21.3 ms` | **p50 `7.1` / mean `7.2 ms`** | **12.1×** |
-| `D2-035`（55 UNION ALL） | `117.9 ms` | `64.8 ms` | p50 `31.1` / mean `31.6 ms` | **p50 `8.1` / mean `8.6 ms`** | **14.6×** |
-| `exam/questions` 全量 237 题 | p50 `5.5` / mean `8.6` / p95 `21.8` / max `115.5 ms` | p50 `5.3` / mean `6.5` / p95 `14.1` / max `36.7 ms` | p50 `4.4` / mean `5.4` / p95 `11.3` / max `31.3 ms` | **p50 `3.5` / mean `3.7` / p95 `7.0` / max `10.9 ms`** | max **10.6×** |
+| 用例 | 原始基线 | 方案 A（`53bbc9c`） | 下沉后（`4fb418c`） | `sql_ast` 全量编译（`02ab3df`） | `checkOnly`（`02ab3df`） | 较基线提速（`check`） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 简单查询（1q + Table） | `3.6 ms` | `3.5 ms` | p50 `3.2` / mean `3.3 ms` | p50 `0.2` / mean `0.2 ms`（简单探测） | p50 `0.2` / mean `0.2 ms` | — |
+| `D2-036`（5q + pivot，`44,380 B`） | `105.8 ms` | `36.6 ms` | p50 `41.4` / mean `41.6 ms` | **p50 `26.8` / mean `28.4 ms`**（**-35%**） | **p50 `8.7` / mean `9.5 ms`** | **12.2×** |
+| `D4-032`（3q，`19,708 B`） | `86.0 ms` | `21.6 ms` | p50 `21.3 ms` | **p50 `16.2` / mean `16.9 ms`**（**-24%**） | **p50 `5.5` / mean `5.7 ms`** | **15.6×** |
+| `D2-035`（3q / 55 UNION ALL，`56,679 B`） | `117.9 ms` | `64.8 ms` | p50 `31.1` / mean `31.6 ms` | **p50 `25.0` / mean `24.6 ms`**（**-20%**） | **p50 `6.5` / mean `6.5 ms`** | **18.1×** |
+| `exam/questions` 全量 237 题 | p50 `5.5` / mean `8.6` / p95 `21.8` / max `115.5 ms` | p50 `5.3` / mean `6.5` / p95 `14.1` / max `36.7 ms` | p50 `4.4` / mean `5.4` / p95 `11.3` / max `31.3 ms` | **p50 `3.5` / mean `5.0` / p95 `12.9` / max `46.0 ms`** | **p50 `2.9` / mean `3.3` / p95 `7.1` / max `12.2 ms`** | max **9.5×** |
 
-补充：`dari.check` vs `dari.compile` 全量 **237/237** 题（220 通过 / 305 条查询与变体计划）一致性校验 **100% PASS**（`accepted`、诊断、`parameters`、`dependencies`、`declarations`、`maxRows`、`keyColumns`、`clientTimeZones` 完全一致，`dari.check` 中 `plan.sql === ""` 且 `total_sql` 为 `""`/`null`）；`surface_lower.telora` 零 SQL 文本扫描/改写；`vendors/dari` `artifact-loader-test` + `phase3`/`phase4`/`knowledge-ssot` + `dsh-plugin-dari` **36/36 PASS**。
+补充：`onto` SQL 单元测试 10 个模块 **56/56 PASS**（含新增 `sql_ast_tests` **7/7 PASS**）；`dari.check` vs `dari.compile` 全量 **237/237** 题（224 通过 / 305 条 `result.plan`）一致性校验 **100% PASS**（`dari.compile` 全部生成非空 SQL，`dari.check` 中 `plan.sql === ""` 且 `total_sql` 为 `""`/`null`，所有非 SQL 字段逐项完全一致）；`surface_lower.telora` 零 SQL 文本扫描/改写；`vendors/dari` `artifact-loader-test` + `phase3`/`phase4`/`knowledge-ssot` + `dsh-plugin-dari` **36/36 PASS**。
 
 ## 已知限制与待办
 
