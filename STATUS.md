@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `least`/`greatest` 标量算子、开放 `group_by` 通用标量键与 `filter` 标量比较、修复串联 `ProjectScalars` 漏包装 Bug、移除 `PHYSICAL_LINK` 4 个 `endpoint_device_*` 计算列并改写 `D5-056`（更新 `STATUS.md` 与子仓指针，本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `df8d120` | 含 `fbcc55f`（局部化 FD 推导）、`b3a6fbe`（诊断替换裸 `slot <N>`）、`a84cbb4`、`df8d120`（`least`/`greatest` 算子 + 通用 `group_by` 标量键 + `sql.telora` `wrap_scalar=True` 修复 + 删除 `endpoint_device_*` 计算列并给 `{a,z}_device_{id,name}` 补 `group`） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增证明体系 ↔ SQLite 语义声音性穷举预言机（`oracle_proof_soundness.mjs`），扩展 `sql_opt_oracle` 至 8 族（新增 `scalar_chain`），更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `6a6902c` | 含 `df8d120`（`least`/`greatest` + 通用 `group_by` 标量键 + `wrap_scalar=True` 修复）、`6a6902c`（`oracle_proof_soundness.mjs` 3 族 P0 + `sql_opt_oracle` 第 8 族 `scalar_chain`） |
 | `vendors/dari` | `T27` | `52e6fb2` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts` 运行时、`editorFunctions` 与帮助条目） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 | `exam` | `T27` | `d5178aa` | 124 份 `questions/D[1-6]/*.dari` 对齐至 `model_ic` 语义化命名；`d5178aa` 将 `D5/D5-056.dari` 改用 `least`/`greatest` |
 
-构建产物：`dist/dari_ic.wasm`（`7,876,030 B` = `7.51 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.82 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.62 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,876,030 B` = `7.51 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.82 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.80 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`2.74 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -26,8 +26,9 @@
 | Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 5 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、`#5b` 3 参 `time_bucket` SQLite `dari_calendar_bucket` & UQL `date_trunc`/拒绝 `Year`、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
 | 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **6/6 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`、析取 `o->site` FD 推导与 `group_by(o)`、**`least`/`greatest` 对称空值传播与无序端点对分组/筛选**） |
-| SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
-| `onto` SQL AST 与回归单测 | `telora test`（`p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **5/5**、`sql_ast_tests` **15/15**、`p5_scalar_rules` **3/3**） |
+| 证明体系 ↔ SQLite 声音性预言机（3 族 P0） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs` | **612/612 PASS**（**153** 用例，4 个对抗 SQLite 库，non-vacuous：`fd=940, uk=496, null=972, bound=88, order=48, extremum=32`，**0 失败**） |
+| SQL 优化器穷举等价性预言机（8 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,704/4,704 PASS**（**1,160** 用例、**382** 触发改写 `opt!=ref`，含第 8 族 `scalar_chain` `100/20/400`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**） |
+| `onto` SQL AST 与回归单测 | `telora test`（`oracle_soundness_proofs` + `p2_localized_boundaries` + `batch4_pivot_ref_comp_proofs` + `sql_ast_tests` + `p5_scalar_rules`） | **ALL PASS**（`oracle_soundness_proofs` **4/4**、`p2_localized_boundaries` **6/6**、`batch4_pivot_ref_comp_proofs` **5/5**、`sql_ast_tests` **15/15**、`p5_scalar_rules` **3/3**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **228/237 PASS**（parity **237/237**，**374** 条 SQL **`badBalance=0`**） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
