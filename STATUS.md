@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 升级 `onto::sql_ast` 递归 SQL AST 基座、更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `02ab3df` | 含 `53bbc9c`（方案 A）、`4fb418c`（7 处 SQL 后处理下沉至 `onto::sql`）、`71c4308`（`checkOnly` 模式）、`02ab3df`（新增轻量递归 `onto::sql_ast` + `optimize` 钩子 + 单遍 `fmt::Fmt` 渲染，`sql.telora`/`reference.telora`/`pair.telora` 全量迁移，新增 `sql_ast_tests` 7/7） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 升级全量 `onto::sql_ast`（`LogicalOp` + `Physical`，仅 `Sqlite`/`Uql`）与局部优化证明义务，更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `712f09e` | 含 `53bbc9c`（方案 A）、`4fb418c`（7 处 SQL 后处理下沉至 `onto::sql`）、`71c4308`（`checkOnly`）、`02ab3df`（轻量递归 `onto::sql_ast`）、`712f09e`（全量 AST `LogicalOp` + `Physical`，移除 `Postgres` 仅保留 `Sqlite`/`Uql`，模型层 `StaticModel` AST 表，`analyze_plan` 反向活跃槽 + DAG CTE 提取，全套优化局部证明义务与 `test_opt_soundness.mjs` 4/4、`sql_ast_tests` 12/12，修复 `Project`/`ProjectAliased` 聚合包装与 `unionset_arms_filtered` 本地索引匹配） |
 | `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,370,345 B` = `7.03 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.29 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,798,838 B` = `7.44 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.71 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -23,11 +23,13 @@
 | 权威单源发布不变量 | `node vendors/lab-ontology/scripts/test_authoritative_publication.mjs dist/dari_ic.wasm` | **5/5 PASS** |
 | 验收器故障注入测试（Review-10 #11） | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **5+2 PASS**（拦截缺失结果、重复结果、无诊断静默拒绝等） |
 | Review-10 P0 反例集（#1–#3） | `node vendors/lab-ontology/scripts/test_review10_p0.mjs` | **ALL 3 P0 PASS**（隐藏分组键/`DISTINCT`、切片边界过滤、Pivot 严格绑定与重放 SQL） |
-| Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 4 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`） |
+| Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 4 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
-| 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
-| `exam/questions` 语料 | `check_ic_corpus.mjs` | **224/237 PASS**（`syntaxErr=0`） |
-| `tests/dari-cases` 评测集 | `check_ic_corpus.mjs` | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
+| 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **4/4 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`） |
+| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + 18 个回归套件 + `ontoc_e2e`） | **ALL PASS**（`sql_ast_tests` **12/12**、18/18 回归套件 0 失败、`ontoc_e2e` **10/10**） |
+| 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
+| `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **224/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
+| `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
@@ -101,19 +103,36 @@
   - #8 消除深度预算回溯：删除 `has_nested_exists_plan(..., 64)` 与 `describe_synthetic_slot_depth(..., 32)`，改为在 `RelFeatures` / `ProofCtx` 局部维护 `has_nested_exists` 与 `slot_hints`；`top_per` 派生分区槽识别 `Real` 并拒绝；修复嵌套 `FilterEdgeExists` 共用 `_esub` 导致 SQL 别名遮蔽的 Bug（改为 `_esub_<right_rel>`）。
   - #9 & #10 权威双向基数与 3 态指标授权：`ontoc` `PublicationManifest` 导出 `from_card`/`to_card` 与 `allow_declared`；`compile_model.mjs` 移除硬编码 `fromCard="Many0"`、无量纲指标挂载限制与空允许列表 `"Avg"` 兜底，输出 `allow_state`（`explicit`/`forbidden`/`inferred`/`undeclared`）；`dari-model` 透传并渲染 `allow_state`。
 
-## 编译性能基线（`checkOnly` 与 `onto::sql_ast` 后）
+## 编译性能与 SQL 体积基线（全量 `onto::sql_ast` + 局部证明义务后）
 
 环境：warm uncached，Node `v24.21.0`。
 
-| 用例 | 原始基线 | 方案 A（`53bbc9c`） | 下沉后（`4fb418c`） | `sql_ast` 全量编译（`02ab3df`） | `checkOnly`（`02ab3df`） | 较基线提速（`check`） |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 简单查询（1q + Table） | `3.6 ms` | `3.5 ms` | p50 `3.2` / mean `3.3 ms` | p50 `0.2` / mean `0.2 ms`（简单探测） | p50 `0.2` / mean `0.2 ms` | — |
-| `D2-036`（5q + pivot，`44,380 B`） | `105.8 ms` | `36.6 ms` | p50 `41.4` / mean `41.6 ms` | **p50 `26.8` / mean `28.4 ms`**（**-35%**） | **p50 `8.7` / mean `9.5 ms`** | **12.2×** |
-| `D4-032`（3q，`19,708 B`） | `86.0 ms` | `21.6 ms` | p50 `21.3 ms` | **p50 `16.2` / mean `16.9 ms`**（**-24%**） | **p50 `5.5` / mean `5.7 ms`** | **15.6×** |
-| `D2-035`（3q / 55 UNION ALL，`56,679 B`） | `117.9 ms` | `64.8 ms` | p50 `31.1` / mean `31.6 ms` | **p50 `25.0` / mean `24.6 ms`**（**-20%**） | **p50 `6.5` / mean `6.5 ms`** | **18.1×** |
-| `exam/questions` 全量 237 题 | p50 `5.5` / mean `8.6` / p95 `21.8` / max `115.5 ms` | p50 `5.3` / mean `6.5` / p95 `14.1` / max `36.7 ms` | p50 `4.4` / mean `5.4` / p95 `11.3` / max `31.3 ms` | **p50 `3.5` / mean `5.0` / p95 `12.9` / max `46.0 ms`** | **p50 `2.9` / mean `3.3` / p95 `7.1` / max `12.2 ms`** | max **9.5×** |
+### SQL 体积对比（`exam/questions` 237 题，224 通过）
 
-补充：`onto` SQL 单元测试 10 个模块 **56/56 PASS**（含新增 `sql_ast_tests` **7/7 PASS**）；`dari.check` vs `dari.compile` 全量 **237/237** 题（224 通过 / 305 条 `result.plan`）一致性校验 **100% PASS**（`dari.compile` 全部生成非空 SQL，`dari.check` 中 `plan.sql === ""` 且 `total_sql` 为 `""`/`null`，所有非 SQL 字段逐项完全一致）；`surface_lower.telora` 零 SQL 文本扫描/改写；`vendors/dari` `artifact-loader-test` + `phase3`/`phase4`/`knowledge-ssot` + `dsh-plugin-dari` **36/36 PASS**。
+| 指标 / 用例 | `02ab3df` 基线 | `712f09e`（全量 AST） | 变化 |
+| --- | ---: | ---: | ---: |
+| 语料 SQL 总字节 | `1,227,827 B` | **`527,242 B`** | **`-57.1%`** |
+| `badBalance`（括号失衡） | `75` | **`0`** | 清零 |
+| `D1-025` | `78,689 B` | **`10,005 B`** | **`-87.3%`** |
+| `D2-035` | `56,679 B` | **`11,476 B`** | **`-79.8%`** |
+| `D3-001` | `54,817 B` | **`10,104 B`** | **`-81.6%`** |
+| `D2-036` | `44,413 B` | **`17,949 B`** | **`-59.6%`** |
+| `D2-007` | `34,452 B` | **`6,588 B`** | **`-80.9%`** |
+| `D4-032` | `19,708 B` | **`6,002 B`** | **`-69.5%`** |
+
+### 编译与检查延迟对比
+
+| 用例 | 原始基线 | `02ab3df`（全量） | `712f09e`（全量） | `712f09e`（`checkOnly`） |
+| --- | ---: | ---: | ---: | ---: |
+| `D2-036`（5q + pivot） | `105.8 ms` | p50 `26.8 ms` | **p50 `14.4 ms`**（**-46%**） | **p50 `10.5 ms`** |
+| `D4-032`（3q） | `86.0 ms` | p50 `16.2 ms` | **p50 `7.8 ms`**（**-52%**） | **p50 `5.8 ms`** |
+| `D2-035`（3q / 55 UNION ALL） | `117.9 ms` | p50 `25.0 ms` | **p50 `11.6 ms`**（**-54%**） | **p50 `6.5 ms`** |
+| `exam/questions` 全量 237 题 | p50 `5.5` / mean `8.6` / p95 `21.8` / max `115.5 ms` | p50 `3.5` / mean `5.0` / p95 `12.9` / max `46.0 ms` | **p50 `3.6` / mean `5.2` / p95 `12.2` / max `65.0 ms`** | **p50 `2.8` / mean `3.3` / p95 `6.8` / max `11.1 ms`** |
+
+补充：
+- 全量 AST 仅保留闭集逻辑算子 `sql_ast::LogicalOp` 与开放物理算子 `sql_ast::Expr::Physical`，仅支持 `Sqlite` 与 `Uql` 两个方言（已移除 `Postgres`）；模型层 `StaticModel` 固化 `field_exprs` / `unionset_arm_asts` / `ds_view_asts` / `pred_asts`。
+- 局部优化证明义务覆盖：`UNION` 去重禁止列裁剪、`UNION ALL` 分支位置对齐校验、无分组聚合防坍缩、未限定 `ORDER BY`/`GROUP BY` 别名保护、位置参数与 `Raw` 节点防丢弃/防重复、重复非平凡表达式防折叠放大、变量捕获避免的别名改写与非 `$` CTE 隔离、`dedup_or_exprs` 参数分支保护、`Project`/`ProjectAliased` 遇 `DISTINCT`/聚合先包装、`analyze_plan` `Narrow` 守卫与传递 `disq` 及自底向上 `subtree_has_pos`。
+- `dari.check` vs `dari.compile` 全量 **237/237** 题（224 通过）非 SQL 字段完全一致；6 个重点报表 SQLite `EXPLAIN` 语法错误 `0`、`NOT ((` 出现次数 `0`。
 
 ## 已知限制与待办
 
