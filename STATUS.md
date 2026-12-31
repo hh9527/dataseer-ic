@@ -6,13 +6,13 @@
 
 | 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 升级全量 `onto::sql_ast`（`LogicalOp` + `Physical`，仅 `Sqlite`/`Uql`）与局部优化证明义务，更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
-| `vendors/lab-ontology` | `T27` | `712f09e` | 含 `53bbc9c`（方案 A）、`4fb418c`（7 处 SQL 后处理下沉至 `onto::sql`）、`71c4308`（`checkOnly`）、`02ab3df`（轻量递归 `onto::sql_ast`）、`712f09e`（全量 AST `LogicalOp` + `Physical`，移除 `Postgres` 仅保留 `Sqlite`/`Uql`，模型层 `StaticModel` AST 表，`analyze_plan` 反向活跃槽 + DAG CTE 提取，全套优化局部证明义务与 `test_opt_soundness.mjs` 4/4、`sql_ast_tests` 12/12，修复 `Project`/`ProjectAliased` 聚合包装与 `unionset_arms_filtered` 本地索引匹配） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增小规模穷举 SQL 优化器等价性预言机并修复多 `WHERE` 合取 `OR` 优先级漏洞，更新 `STATUS.md` 与子仓指针（本地 `T27` 提交，未推送） |
+| `vendors/lab-ontology` | `T27` | `767f026` | 含 `712f09e`（全量 `sql_ast` 与局部优化证明义务）、`767f026`（新增 `oracle_sql_optimizer.mjs` 7 族 / 1,060 用例 / 4,304 次 SQLite 实跑穷举预言机，抓出并修复 `render_select_fmt` 多 `WHERE` 合取 `OR`/`Raw` 优先级漏括号漏洞，`sql_ast_tests` 13/13） |
 | `vendors/dari` | `T27` | `42ecce8` | 含 `c87ea17`（3 态指标 `allow_state`）、`42ecce8`（`checkSummary`/`analyzeProgram` 走 `dari.check`/`dari.analyze`，含旧 WASM 回退与 worker 缓存优先） |
 | `vendors/telora` | — | `e5de491` | 未变更 |
 | `exam` | `T27` | `c2e2287` | 未变更 |
 
-构建产物：`dist/dari_ic.wasm`（`7,798,838 B` = `7.44 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.71 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
+构建产物：`dist/dari_ic.wasm`（`7,802,746 B` = `7.44 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`6.71 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`2.58 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**（由 `0.3.0-rc.4` 升级，已移除废弃的 `ui-workflow-run`）。
 
 ## 测试总览
 
@@ -26,7 +26,8 @@
 | Review-10 Batch 2 反例集（#4–#7） | `node vendors/lab-ontology/scripts/test_review10_batch2.mjs` | **ALL 4 PASS**（`count_if` 空输入/UQL `COALESCE`、严格签名 arity、字面量安全 SQL 与结构化 AST 引用、前缀 `ordering`；已移除废弃 `Postgres` 用例） |
 | Review-10 Batch 3 验证集（#8–#10） | `node vendors/lab-ontology/scripts/test_review10_batch3.mjs` | **ALL PASS**（70+ 层 `has_nested_exists`、40+ 层 `slot_hints`、`top_per`、`_esub` 嵌套关联 SQLite 实跑、双向基数、无量纲 3 态指标） |
 | 优化局部证明义务反例（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **4/4 PASS**（`UNION` 去重列裁剪保留 2 行、`DISTINCT` 后 `project` 保留 2 行、空表无分组 `COUNT(*)` 返回 1 行 `0`、Pivot `window_measure` 重放选 `B`） |
-| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + 18 个回归套件 + `ontoc_e2e`） | **ALL PASS**（`sql_ast_tests` **12/12**、18/18 回归套件 0 失败、`ontoc_e2e` **10/10**） |
+| SQL 优化器穷举等价性预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs` | **4,304/4,304 PASS**（**1,060** 用例、**362** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，每族均 `fired > 0`，**0 失败**；抓出并修复多 `WHERE` 合取 `OR` 优先级漏括号漏洞） |
+| `onto` SQL AST 与回归单测 | `telora test`（`sql_ast_tests` + 18 个回归套件 + `ontoc_e2e`） | **ALL PASS**（`sql_ast_tests` **13/13**、18/18 回归套件 0 失败、`ontoc_e2e` **10/10**） |
 | 能力套件（17 组 / 163 用例） | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **135/163 匹配**（`OK-Acc=74, OK-Rej=61, F-Rej=27, F-Acc=1, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | `exam/questions` 语料 | `dari.compile` / `dari.check` 全量校验 | **224/237 PASS**（parity **237/237**，**`badBalance=0`**，6 个重点报表 SQLite 语法错误 `0`） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=12, TN=29, FP=0, FN=8, Undec=1**（total=50，`FP=0`） |
