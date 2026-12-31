@@ -1,5 +1,5 @@
 use onto_ic::{published};
-use daric::{parse,queries,Input};
+use daric::{parse,queries_mode,Input};
 use daric::surface_query as q;
 use onto::publication as publication;
 use std::array as array;
@@ -17,14 +17,16 @@ impl service::TransformService for Compiler {
         let request = codec::decode@[Request](input).unwrap!();
         if request.method == "dari.parse" {
             codec::encode(parse(self.model, codec::decode@[String](request.input).unwrap!()))
-        } else if request.method == "dari.queries" || request.method == "dari.compile" {
-            let analysis = queries(self.model,codec::decode@[Input](request.input).unwrap!(),request.method == "dari.compile");
+        } else if request.method == "dari.queries" || request.method == "dari.analyze" || request.method == "dari.compile" || request.method == "dari.check" {
+            let require_answer = request.method == "dari.compile" || request.method == "dari.check";
+            let emit_sql = request.method == "dari.compile" || request.method == "dari.queries";
+            let analysis = queries_mode(self.model,codec::decode@[Input](request.input).unwrap!(),require_answer,emit_sql);
             let batch = match analysis.batch {
                 Some(b) => q::wire_batch(b,"evidence"), None => codec::encode(None.ty!(Option(Value)))
             };
             let artifact = codec::encode(analysis.artifact);
             let issues = codec::encode(analysis.issues);
-            if request.method == "dari.compile" {
+            if require_answer {
                 // Keep the layout and presentation evidence separate from editor data.
                 let inferences = array::map(analysis.parsed.inferences,fn(d) {
                     let components = array::map(d.components,fn(c) {
