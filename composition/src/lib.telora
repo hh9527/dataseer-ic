@@ -24,7 +24,7 @@ impl service::TransformService for Compiler {
             let artifact = codec::encode(analysis.artifact);
             let issues = codec::encode(analysis.issues);
             if request.method == "dari.compile" {
-                # Keep the layout and presentation evidence separate from editor data.
+                // Keep the layout and presentation evidence separate from editor data.
                 let inferences = array::map(analysis.parsed.inferences,fn(d) {
                     let components = array::map(d.components,fn(c) {
                         Value::Object({name:Value::String(c.name),at:Value::Int(c.at),inputs:codec::encode(c.inputs)})
