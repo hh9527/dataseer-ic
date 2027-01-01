@@ -6,13 +6,13 @@
 
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 集中继承预计算表 + 彻底清除硬编码深度 `8`/单跳父级截断 + 修复 `cte_iso` 静默跳过暴露的 `FromQuery` / `AssociatePriority` / `ResolveRef` / `clear_narrow_env` 成员传播 P0 Bug + 9 层端到端实跑（`7/7`、`24/24`、`1,287/1,287`）（本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `b888576` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`829c668`（`onto::set_algebra` + 第 5 族预言机）、`23bae91`（Review-21）、`b888576`（预计算继承表、清零深度 `8`/单跳截断、修复 `FromQuery`/CTE 臂剪枝与 `clear_narrow_env` 隔离） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `ds_resolved_trait_spans`/`ds_resolved_role_spans` `[start, len]` 索引与 380 小模型 3 向继承穷举一致性预言机（`onto` **25/25**，5/5 故障注入捕获）（本地 `T27` 提交，未推送） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `ea06903` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`829c668`、`23bae91`（Review-21）、`b888576`（Review-22）、`ea06903`（`[start, len]` span 索引 + 380 小模型 3 向穷举继承一致性预言机） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
 | `vendors/dari` | `T27` | `05c48cc` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts`）、`05c48cc`（`finalizeBoundaryTie` 显式缺列报错并导出、按 `${unionId}\0${relation}` 隔离 `unionCoverage`、`web-hydration-test.ts` 对齐 `alarm_sequence_number`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,189,118 B` = `7.81 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.22 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.16 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.39 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,193,515 B` = `7.81 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.23 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.16 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.40 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
@@ -26,7 +26,7 @@
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **7/7 PASS** |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
 | **Review-20/22 & 多级/9 层端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **7/7 PASS**（含强制断言 `cte_iso` `all_q`/`olt_q`/`onu_q` 与 9 层 `r22deep` 直扫/键继承/角色继承/`unionset is_member`） |
-| **`onto` 全量单测（24 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **24/24 套全绿**（含 `hidden_tie_and_narrow_tests` `12/12`、`localized_phase9d_proofs` `14/14`、`localized_phase9e_proofs` `16/16`、`sql_ast_tests` `17/17`、`unique_disj_include_empty_tests` `5/5`） |
+| **`onto` 全量单测（25 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **25/25 套全绿**（新增 `inheritance_parity_oracle_tests` `4/4`：380 小模型 3 向等价 + 5/5 故障注入；另含 `hidden_tie_and_narrow_tests` `12/12`、`localized_phase9d_proofs` `14/14`、`localized_phase9e_proofs` `16/16`、`sql_ast_tests` `17/17`、`unique_disj_include_empty_tests` `5/5`） |
 | **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **162/163 匹配**（`OK-Acc=101, OK-Rej=61, F-Rej=1, F-Acc=0, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
@@ -67,6 +67,12 @@
 
 - **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法（`narrow(depot::Place + ?depot::Regional)`）暂未开放（`expected expression, found '?'`），按约定保留为待支持项。
 - （注：原 26 例 `[remote-row-bound]` 已保留生产严格 `require_bound=true`，在对应 `.dari` 中补齐显式确定性 `order_by` 与 `fit_to_view()`/`top(10)`；原 `13-null/reject-unknown.dari` 已按当前 3VL 规范——正向等值放行、反向/否定给 Warning——同步更新 `13-null/expected.json`。）
+
+## `review-22` 后续：Span 索引与 3 向继承穷举一致性预言机（`ea06903`）
+
+- **按数据集 `[start, len]` Span 索引**：在 `StaticModel` 新增 `ds_resolved_trait_spans` 与 `ds_resolved_role_spans`（stride 2，`[start_row, len_rows]`），`onto/src/table.telora` 的 `resolve_trait_impl` / `find_rel_by_role` 优先按 span 切片查找（表为空才回退到全表扫描或动态推导），`ontoc/{lower,emit}.telora` 与 `scripts/compile_model.mjs` 同步序列化；真实 IC 模型（68 数据集）`ds_resolved_trait_spans=136`、`ds_resolved_role_spans=136` 全量不变量校验通过（51 条 Trait 行、463 条角色行，单表最大 28、中位 3）。
+- **237 题编译基准（热身、空闲 CPU）**：优化前 `total=1,733.7 ms / avg=7.32 ms / median=5.53 ms / p95=17.84 ms` → 优化后 `total=1,814.6 ms / avg=7.66 ms / median=5.52 ms / p95=18.31 ms`（证实当前 IC 规模下继承查表并非瓶颈，但 span 索引为更大模型封顶 `O(deg(ds))`）。
+- **小规模 3 向穷举继承一致性预言机（`onto/tests/inheritance_parity_oracle_tests.telora`）**：对 **380** 个穷举小模型（252 条深度 1–10 链 × 字段/键/Trait 覆盖及部分字段覆盖、32 棵分支树、64 个角色重名/重复字符串池/容器优先级模型、32 个嵌套 unionset 与双跳 Trait 守卫模型）逐项核对 **11 类继承 API**（含 `-1` 与 `ds_count` 越界），验证 `raw dynamic fallback == precomputed span-indexed == precomputed full-table scan` 零差异，且 **5/5** 定向故障注入（删角色 span、反转 Trait 覆盖、篡改 `ds_eff_key`、截断 `ds_pred_chain_spans`、偏移角色 span 起点）全部精确捕获。
 
 ## `review-22` 集中继承预计算与 `cte_iso` 暴露的 P0 修复（`b888576`）
 
