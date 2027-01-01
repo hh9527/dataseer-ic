@@ -6,13 +6,13 @@
 
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 统一 `onto::set_algebra` 集合代数与多级 `subset` 祖先谓词合取、统一成员下推语义边界 `member_pushdown_allowed`（证明层 + SQL 层双防线），新增第 5 族预言机 `member_barrier`（`1,267/1,267` + `9/9` 故障注入）（本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `829c668` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`829c668`（`onto::set_algebra`、多级 `subset` 祖先谓词链、统一成员下推边界、第 5 族 `member_barrier` 预言机） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | Review-21 P0/P1 全量收口：全路径多级 `subset` 祖先谓词链、修复 `apply_associate_query` `alias_ds` 右侧目标 Bug、消除硬编码深度上限与非活跃臂歧义、3×3 笛卡尔预言机（`1,287/1,287` + `13/13` 故障注入）（本地 `T27` 提交，未推送） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `23bae91` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`829c668`（`onto::set_algebra` + 第 5 族预言机）、`23bae91`（Review-21 P0/P1 收口 + `alias_ds` 修复） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
 | `vendors/dari` | `T27` | `05c48cc` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts`）、`05c48cc`（`finalizeBoundaryTie` 显式缺列报错并导出、按 `${unionId}\0${relation}` 隔离 `unionCoverage`、`web-hydration-test.ts` 对齐 `alarm_sequence_number`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,136,650 B` = `7.76 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.15 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.13 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.36 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,154,267 B` = `7.78 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.15 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.13 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.36 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
@@ -20,13 +20,13 @@
 | --- | --- | --- |
 | **稿件可编译与一致性** — `exam/questions` | `check_exam_corpus.mjs`（`dari.compile` / `dari.check`） | **237/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**） |
 | **迁移成员核对** — 25 份 `narrow` 稿件 | `review12_sqlite_verify.mjs` | **25/25 PASS**（`IsManaged` 的 `EntPonElement` 臂均严格限定 `olt`/`onu`、排除 `spl`；`IsAccessDevice` 保留整臂） |
-| **证明声音性** — 证明体系 ↔ SQLite 预言机（5 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,267/1,267 PASS**（**355** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` 33/102；`fd=1584 (rep=212 nullCol=21 nonTriv=1584 dropLhs=10) uk=976 null=2164 bound=464 order=76 orderDir=88 extremum=32 measure=156 reject=51 count_if=252 coverage=PASS golden=PASS`，**0 失败**） |
-| **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **9/9 CAUGHT**（含第 9 项 `member_barrier_anchor_missing`） |
+| **证明声音性** — 证明体系 ↔ SQLite 预言机（5 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,287/1,287 PASS**（**360** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` 38/122；`fd=1604 (rep=212 nullCol=21 nonTriv=1604 dropLhs=10) uk=996 null=2216 bound=472 order=76 orderDir=88 extremum=32 measure=156 reject=51 count_if=252 coverage=PASS golden=PASS`，**0 失败**） |
+| **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **13/13 CAUGHT**（含 Review-21 新增 4 项定向故障注入 `mb_missing_ancestor_pred`、`mb_bare_not_drops_null`、`mb_pushdown_before_top_per`、`mb_id_only_intersection`） |
 | **优化等价性** — SQL 优化器穷举预言机（8 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **5,104/5,104 PASS**（**1,260** 用例、**451** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，8/8 族均 `fired > 0`，**0 失败**） |
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **7/7 PASS** |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
-| **Review-20 & 多级/边界端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **6/6 PASS**（新增 `PON_DEV -> PON_OLT -> CORE_OLT` 三级链 + `top_per \|> is_member` 拒绝实跑） |
-| **`onto` 全量单测（24 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **24/24 套全绿**（含 `hidden_tie_and_narrow_tests` `10/10`、`batch3_order_membership_proofs` `5/5`、`localized_phase9e_proofs` `16/16`、`localized_phase9c_proofs` `13/13`、`p2_localized_boundaries` `8/8`） |
+| **Review-20 & 多级/边界端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **6/6 PASS**（覆盖 `direct_core`、`CORE_OLT_L3` 三级链、`LEFT JOIN CORE_OLT`、CTE 隔离与 `top_per` 边界） |
+| **`onto` 全量单测（24 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **24/24 套全绿**（含 `hidden_tie_and_narrow_tests` `11/11`、`localized_phase9d_proofs` `14/14`、`sql_ast_tests` `17/17`、`unique_disj_include_empty_tests` `5/5`） |
 | **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **162/163 匹配**（`OK-Acc=101, OK-Rej=61, F-Rej=1, F-Acc=0, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
@@ -67,6 +67,14 @@
 
 - **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法（`narrow(depot::Place + ?depot::Regional)`）暂未开放（`expected expression, found '?'`），按约定保留为待支持项。
 - （注：原 26 例 `[remote-row-bound]` 已保留生产严格 `require_bound=true`，在对应 `.dari` 中补齐显式确定性 `order_by` 与 `fit_to_view()`/`top(10)`；原 `13-null/reject-unknown.dari` 已按当前 3VL 规范——正向等值放行、反向/否定给 Warning——同步更新 `13-null/expected.json`。）
+
+## `review-21` 收口汇总（`23bae91`）
+
+- **P0 多级 `subset` 祖先谓词链全路径统一**：在 `onto/src/set_algebra.telora` 新增并导出 `subset_chain_to_base(m, ds_id)`（显式报告循环、非法父级与 unionset 根）并为 `subset_chain_to_ancestor` / `resolve_trait_impl_chain` 补 `visited` 环保护（父→叶序）；在 `onto/src/sql.telora` 抽取共享 `push_subset_chain_preds`（多级链 `pcb < 0` fail-closed），接入全部 5 条发射路径（`emit_target_table_source`、`emit_scan_query`、`apply_associate_query`、`apply_via_assoc_query`、`emit_via_hops_chain`），修复 `from(CORE_OLT)` 直扫遗漏祖先谓词的问题。
+- **P0 `apply_associate_query` 右侧目标 Bug（由新预言机 `mb/pos/left_join_core` 捕获）**：`apply_associate_query` 原先通过 `proof::slot_origin_ds(ctx, jp0.1)` 解析 `actual_right_ds`，返回的是基表 `PON_DEV` 而非被连接的多级子集 `CORE_OLT`，导致 `LEFT JOIN CORE_OLT` 漏放 `onu_core`/`olt_edge`/`null_core`；改为优先读取 `rel.features.alias_ds[right_alias]` 后完全修复。
+- **P1 编译期多级子集与环检测**：`ontoc/src/lower.telora` 新增 `is_descendant_subset_depth` 与 `resolve_subset_root_table_loop`（修复三级子集 `sql_table` 为空并在编译期拒绝循环 `subset` 声明），替换 `build_subset_of_union_view_sql`、`build_subset_of_union_view_ast` 与 `enrich_base_resolve_sql_cols` 中的单跳父级判断。
+- **P1 消除硬编码深度 `8` 与非活跃臂歧义**：`onto/src/table.telora` 新增并导出 `ds_max_depth(m) = ds_count(m) + 1`，替换 `table.telora`、`set_algebra.telora`、`proof.telora` 中所有硬编码深度 `8`；`proof::filter_member` 的 `ambig_arm` 仅检查存活的 `cur_arm_idxs`（目标归属仍检查全部 `arms`），避免已被剪枝的臂造成伪歧义。
+- **预言机与测试加固**：`proof_oracle` 新增 `SRC_LINK -> CORE_OLT` 关系与 5 条 `mb/pos/*` 用例（直扫、`A\B|>A`、`A\B|>B`、`LEFT JOIN CORE_OLT`），`t_mpon` 扩展为完整 3×3 笛卡尔网格 `cls ∈ {OLT, ONU, NULL} × tier ∈ {CORE, EDGE, NULL}`；`--self-test` 新增 4 项 `expectFailMatch` 精确子串断言故障注入（`13/13 CAUGHT`）；`hidden_tie_and_narrow_tests` 扩至 `11/11`、`localized_phase9d_proofs`（为合成 `MGD_DEVS` 补 `ds_view_sql`）保持 `14/14`、`test_review20_soundness.mjs` Check 6 覆盖 `direct_core`/`CORE_OLT_L3`/`LEFT JOIN CORE_OLT`/`CTE iso`/`top_per` 边界（`6/6 PASS`）。
 
 ## `review-20` 收口汇总（`ddb36cf` / `05c48cc`）
 
