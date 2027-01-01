@@ -6,27 +6,28 @@
 
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增 `ds_resolved_trait_spans`/`ds_resolved_role_spans` `[start, len]` 索引与 380 小模型 3 向继承穷举一致性预言机（`onto` **25/25**，5/5 故障注入捕获）（本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `ea06903` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`829c668`、`23bae91`（Review-21）、`b888576`（Review-22）、`ea06903`（`[start, len]` span 索引 + 380 小模型 3 向穷举继承一致性预言机） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 落地 Step 1（SQL AST 多值 `CASE` 压缩、`UNION ALL` `CASE`/OR 谓词下推与死臂裁剪、`viewport` `total_sql` 列裁剪）与 Step 2（纯投影零冲突列的 JS 侧列级 `wire_decode` 下推与 `sealArtifact`/`openArtifact` 往返）；237 题 `CASE` 字节 **161,330 B → 109,992 B（-31.8%）**、总 SQL **839,726 B → 764,619 B（-8.9%）**（本地 `T27` 提交，未推送） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `c8c0696` | 含 `89c7757`（Review-12）、`ddb36cf`（Review-20）、`23bae91`（Review-21）、`b888576`（Review-22）、`ea06903`（`[start, len]` span 索引 + 380 小模型 3 向穷举继承预言机）、`c8c0696`（`compact_case_expr`、`push_union_case_filters`、`prune_stmt_from_cols`、`defer_term_cases_for_js` + `case_union` 穷举预言机族 + `test_wire_decode_e2e.mjs`） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
-| `vendors/dari` | `T27` | `05c48cc` | 含 `42ecce8`（`dari.check`/`dari.analyze`）、`005687f`（`fc_switch`）、`52e6fb2`（`least`/`greatest` `pure.ts`）、`05c48cc`（`finalizeBoundaryTie` 显式缺列报错并导出、按 `${unionId}\0${relation}` 隔离 `unionCoverage`、`web-hydration-test.ts` 对齐 `alarm_sequence_number`） |
+| `vendors/dari` | `T27` | `524954c` | 含 `05c48cc`（Review-20/21）、`524954c`（`codec-descriptors.ts` WeakMap `wrapCodecWithWireDecode`/`unwrapWireDecode`、`telora-model.ts` `decodeScalar` 包装与 `PreparedQuery.columns` 剥离 `wire_decode`、`program.ts` `sealArtifact`/`openArtifact` 持久化往返） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,193,515 B` = `7.81 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.23 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.16 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.40 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,445,264 B` = `8.05 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.47 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.45 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`3.60 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
 | 套件 | 命令 | 结果 |
 | --- | --- | --- |
-| **稿件可编译与一致性** — `exam/questions` | `check_exam_corpus.mjs`（`dari.compile` / `dari.check`） | **237/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**） |
-| **迁移成员核对** — 25 份 `narrow` 稿件 | `review12_sqlite_verify.mjs` | **25/25 PASS**（`IsManaged` 的 `EntPonElement` 臂均严格限定 `olt`/`onu`、排除 `spl`；`IsAccessDevice` 保留整臂） |
+| **稿件可编译与一致性** — `exam/questions` | `check_exam_corpus.mjs`（`dari.compile` / `dari.check`） | **237/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**；`CASE` **375 → 261** / **161,330 B → 109,992 B**，总 SQL **839,726 B → 764,619 B**，`WD_QUERIES=8`） |
+| **JS `wire_decode` 端到端** | `node vendors/lab-ontology/scripts/test_wire_decode_e2e.mjs` | **ALL PASS**（`ALL_DEVICES` 纯投影 0 `CASE` + 脏值 `'weird_unmapped_wire' → null` + `sealArtifact`/`openArtifact` 往返；`filter(NetworkSwitch)` 0 `CASE`/0 `UNION ALL`/单臂；`group_by(resource_class)` 保留压缩 `CASE`、无 `wire_decode`、`NULL`+脏值合并为单一 `null` 组） |
+| **迁移成员核对** — 25 份 `narrow` 稿件 | `review12_sqlite_verify.mjs` | **25/25 PASS**（`IsManaged` 的 `EntPonElement` 臂均严格限定 `olt`/`onu`、排除 `spl`；纯交换机过滤的 `D5-016` 等已自动剪除死臂） |
 | **证明声音性** — 证明体系 ↔ SQLite 预言机（5 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,287/1,287 PASS**（**360** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` 38/122；`fd=1604 (rep=212 nullCol=21 nonTriv=1604 dropLhs=10) uk=996 null=2216 bound=472 order=76 orderDir=88 extremum=32 measure=156 reject=51 count_if=252 coverage=PASS golden=PASS`，**0 失败**） |
 | **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **13/13 CAUGHT**（含 Review-21 新增 4 项定向故障注入 `mb_missing_ancestor_pred`、`mb_bare_not_drops_null`、`mb_pushdown_before_top_per`、`mb_id_only_intersection`） |
-| **优化等价性** — SQL 优化器穷举预言机（8 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **5,104/5,104 PASS**（**1,260** 用例、**451** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，8/8 族均 `fired > 0`，**0 失败**） |
+| **优化等价性** — SQL 优化器穷举预言机（9 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **6,200/6,200 PASS**（**1,534** 用例、**725** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，9/9 族均 `fired > 0`，新增 `case_union` **274/274 fired、1,096/1,096 PASS**，**0 失败**） |
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **7/7 PASS** |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
 | **Review-20/22 & 多级/9 层端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **7/7 PASS**（含强制断言 `cte_iso` `all_q`/`olt_q`/`onu_q` 与 9 层 `r22deep` 直扫/键继承/角色继承/`unionset is_member`） |
-| **`onto` 全量单测（25 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **25/25 套全绿**（新增 `inheritance_parity_oracle_tests` `4/4`：380 小模型 3 向等价 + 5/5 故障注入；另含 `hidden_tie_and_narrow_tests` `12/12`、`localized_phase9d_proofs` `14/14`、`localized_phase9e_proofs` `16/16`、`sql_ast_tests` `17/17`、`unique_disj_include_empty_tests` `5/5`） |
+| **`onto` 全量单测（25 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **25/25 套全绿**（`sql_ast_tests` **20/20**、新增 `compact_case` / `push_union_case_filters` / `defer_term_cases_for_js`；`hidden_tie_and_narrow_tests` **12/12**；`inheritance_parity_oracle_tests` **4/4**） |
 | **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **162/163 匹配**（`OK-Acc=101, OK-Rej=61, F-Rej=1, F-Acc=0, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
