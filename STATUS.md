@@ -7,12 +7,12 @@
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
 | `dataseer-ic`（伞仓） | `T27` | 本次提交 | 完成 Review-30 Batch 1–3：必选窄化守卫与单臂事实统一、静态类型化 Trait 映射与能力交集、手算入口等价预言机 + 5/5 故障注入、版本化参考卷与 UQL 审计脚本、固定 Node 热态延迟与稳态 RSS 基准（均本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `2419824` | 含 `?Trait`（`e374b62`）、Review-30 Batch 1（`400163c`）、Batch 2（`928ad62`，含 `expr_may_yield_null` 与具体表 `narrow` 遮蔽修复）及 Batch 3（`2419824`：`scripts/oracle_entrypoint_equiv.mjs`） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `dfb8361` | 含 `?Trait`（`e374b62`）、Review-30 Batch 1–3（`400163c` / `928ad62` / `2419824`）及 `dfb8361`（删除递归 `is_clean_narrow_chain`，局部化 `RelFeatures.single_arm_collapse_allowed`，新增真实生产者变异测试 `scripts/test_producer_mutations.mjs`） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
 | `vendors/dari` | `T27` | `83584ba` | 含 `524954c`（`wire_decode` 端到端往返）与 `83584ba`（`codec-descriptors.ts`：可空 `wire_decode` 在非空 fallback 之前保留 SQL `NULL`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,862,498 B` = `8.45 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.88 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.84 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.19 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,867,103 B` = `8.46 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.89 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.84 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.20 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
@@ -21,14 +21,14 @@
 | **稿件可编译与一致性（Sqlite + UQL）** — `exam/questions` | `node scripts/check-exam-corpus.mjs --dialect=both` | **Sqlite 237/237 PASS**（parity **237/237**，`BAD_BALANCE=0`，`PREPARE_MAIN=393/393`，`PREPARE_TOTAL=242/242`，`PREPARE_ERRS=0`；`mainLj=98`、`mainJ=53`、`maxSqlBytes=5,821 B`，总 SQL **614,959 B** = 主 `412,387 B` + `total_sql` `202,572 B`）；**UQL 237/237 PASS**（`main=393` 最长 `7,272` 字符 / `7,288 B` [`D2/D2-004:series`]，`total=242` 最长 `4,657` 字符 / `4,683 B` [`D5/D5-003:rows`]，`OVER_64000=0`、`BINDING_MISMATCH=0`、`BAD_BALANCE=0`；注：`COLLATE BINARY` 出现 `210` 次，待生产 UQL 方言核实） |
 | **JS `wire_decode` 端到端** | `node vendors/lab-ontology/scripts/test_wire_decode_e2e.mjs` | **7/7 ALL PASS**（#1–#6 同前；新增 #7 直接测试 `wrapCodecWithWireDecode` 可空 `NULL` 保护、非空 fallback 与 `Number.MAX_SAFE_INTEGER` 边界） |
 | **迁移成员核对** — 25 份 `narrow` 稿件 | `review12_sqlite_verify.mjs` | **25/25 PASS**（`IsManaged` 的 `EntPonElement` 臂均严格限定 `olt`/`onu`、排除 `spl`；纯交换机过滤的 `D5-016` 等已自动剪除死臂） |
-| **手算入口等价性预言机 + 故障注入** | `node vendors/lab-ontology/scripts/oracle_entrypoint_equiv.mjs`（含 `--self-test`） | **30/30 PASS，0 失败**（`collapse=16`、`req_opt=4`、`order_commute=2`、`decl_order=4`、`typed_maps=4`）；`--self-test` **5/5 FAULT INJECTIONS CAUGHT**（`missed_guard`、`ref_only_key_upgrade`、`collapse_dropped_col`、`first_impl_misuse`、`using_degraded_to_null`） |
+| **手算入口等价性预言机 + 故障注入 / 真实变异** | `oracle_entrypoint_equiv.mjs`（含 `--self-test`）+ `test_producer_mutations.mjs` | **30/30 PASS，0 失败**（`collapse=16`、`req_opt=4`、`order_commute=2`、`decl_order=4`、`typed_maps=4`）；`--self-test` **5/5 CAUGHT**；`test_producer_mutations.mjs` 隔离重编 5 处真实 `.telora` 变异 **5/5 KILLED**（`missed_guard`、`ref_only_key_upgrade`、`collapse_dropped_col`、`first_impl_misuse`、`using_degraded_to_null`） |
 | **证明声音性** — 证明体系 ↔ SQLite 预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,324/1,324 PASS**（**394** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` **42/129**（含 `mb/pos/narrow_opt_partial_subset` 与非空操作 `distinct`/`slice`/`group_count` 屏障负例）、`repr_wire` **19/19**、`join_cert` **11/11**（`issued=4,kept=5,pruned=2`）；`coverage=PASS golden=PASS`，**0 失败**） |
 | **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **21/21 CAUGHT**（含新增 `mb_narrow_opt_leaks_non_trait`） |
 | **优化等价性** — SQL 优化器穷举预言机（10 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **6,288/6,288 PASS**（**1,556** 用例、**745** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，10/10 族均 `fired > 0`，`prune` **311/46/1,244**，`left_join_prune` **19/13/76/76 PASS**，**0 失败**） |
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **8/8 PASS**（含新增 `#8` `D1-002`/`D1-035` 消除与 1:N `LEFT JOIN` 保守保留校验） |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
 | **Review-20/22/?Trait/Review-30 端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **10/10 PASS**（含 #9 2 级子集折叠 + 可选/必选双序、#10 `const`/`using`/`none`/`SUB_A_NONE`/兄弟 `S1-S2`/`wrong_mod`/`bad_span` 切片与可空偏映射 `ELSE NULL` 验证） |
-| **`onto` 全量单测（27 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **27/27 套全绿**（含 `hidden_tie_and_narrow_tests` **16/16**；Batch 2 小改后已复跑 `hidden_tie_and_narrow_tests` 16/16 与两套预言机） |
+| **`onto` 全量单测（27 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **27/27 套全绿**（含 `hidden_tie_and_narrow_tests` **17/17** [新增 `test_single_arm_collapse_allowed_localized_flag`]、`p2_localized_boundaries` **8/8**） |
 | **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **163/163 匹配**（`OK-Acc=102, OK-Rej=61, F-Rej=0, F-Acc=0, BlkQ=0, BlkO=0`；`05-trait` **6/6**、`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
 | `tests/dari-cases` 历史评测集 | 内存 `# -> //` 适配旧注释后按前缀核验 | **TOTAL=50**：`ok-*` **11/15**（`FN=4`）、`error-*` **27/28**（`FP=1`：`312/error-67-navigation-base.dari`）、`bug-*/source-*` **5 通过 / 2 拒绝**（废弃字段 `main_resource_domain`），详见下方分类表（与 163 能力套件独立统计） |
@@ -76,9 +76,10 @@
 
 - **Batch 1（`lab-ontology 400163c` / `dataseer-ic 25cd7fc`）**：必选 Trait 窄化保留守卫与 2 级 `DS_SUBSET` 单臂折叠；抽出 `DsInstanceFacts` / `init_ds_instance_facts` 统一 `scan` 与单臂折叠的行键、引用专用键、私有槽、时间编码与别名唯一键；`RelFeatures.optional_traits` + `rebind_optional_traits_after_collapse` 让可选字段在单臂折叠后继续存活（`narrow(?T1 + T2) == narrow(T2 + ?T1)`）。
 - **Batch 2（`dari 83584ba` / `lab-ontology 928ad62` / `dataseer-ic b99ed99`）**：静态表扩展类型化 `TraitFieldMap`（`FIELD`/`NONE`/`CONST`/`USING`）、`SlotTypeHint::TraitField` 与 `table::expr_may_yield_null`（修复偏映射 `enum_map ... ELSE NULL` 标为 `nullable: false` 与 `wire_decode.fallback: null` 矛盾的问题）；实现与声明顺序无关的能力交集（禁止零实现借用权限）；移除跨兄弟子集 `S1(a)`/`S2(b)` 的 `orig_expr` 盲复用；补齐 `narrow` 模块前缀校验与精确错误 span；修复 `SERVER_FAN |> narrow(ic::FanComponent)` 真实 `ic.onto` 冒烟中暴露的同字段名遮蔽 Bug（`resolve_alias_field` 对 `alias_idx == 0` 优先 `narrow_trait_cols`）；`codec-descriptors.ts` 在非空 `fallback` 前保留可空 `NULL`。
-- **Batch 3（`lab-ontology 2419824` / 本次 `dataseer-ic` 提交）**：
+- **Batch 3（`lab-ontology 2419824` / `dataseer-ic 35ce8be`）**：
   - 新增独立手算预言机 `vendors/lab-ontology/scripts/oracle_entrypoint_equiv.mjs`：**30/30 PASS**（直扫 vs 单臂折叠、必选 vs 可选、双序交换、臂/实现/子集声明顺序不变性、类型化映射与越界页/总数），`--self-test` **5/5 FAULT INJECTIONS CAUGHT**。
   - 将 `scripts/check-exam-corpus.mjs`（支持 `--dialect=Sqlite|Uql|both`）与 `scripts/bench-runtime.mjs` 纳入版本控制；UQL 237 题审计显示 **0** 失败、**0** 超 `64,000` 字符、**0** 绑定不匹配、**0** 括号失衡（观察到 `COLLATE BINARY` 出现 `210` 次）。
+- **架构债收口（`lab-ontology dfb8361`）**：删除递归回溯执行计划的 `is_clean_narrow_chain`（确认 `onto/src/proof.telora` 已无任何递归 `.plan` 遍历），改为局部特征标志 `RelFeatures.single_arm_collapse_allowed`（`scan` 发布 `True`，`narrow`/`narrow_optional` 透传，单臂折叠与其余全部 `transform` 显式撤销为 `False`）；新增 `scripts/test_producer_mutations.mjs` 在隔离临时目录重编 5 处真实 `.telora` 变异并实测 **5/5 KILLED**（在此期间还反查出 `eo4/filter_val` 此前缺 `order_by` 与 `policy val(group)`、`eo2` 实际走 `next_arm_subsets` 的测试盲点并一并修正）。
 
 ### 固定 Node 热态延迟与稳态 RSS 基准（`node scripts/bench-runtime.mjs`）
 
