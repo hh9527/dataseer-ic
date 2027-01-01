@@ -6,29 +6,29 @@
 
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
-| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 修复 `icloud.sqlite` `db.prepare()` 暴露的 15 条边界/特征列误裁剪（`D5-029`、`D1-032`/`D1-045`/`D5-047`/`D5-048`/`D5-052`、`D2-018`/`D2-031`/`D2-035`、`D4-001`）与别名感知嵌套子查询裁剪守卫；`check_exam_corpus.mjs` 永久接入 `icloud.sqlite` `db.prepare()` 门禁（主 SQL **393/393**、`total_sql` **242/242**、**0** 报错；`_j*` `LEFT JOIN` 仍为 **9**，`mainLj=73`，`maxSqlBytes=6,076 B`，总 SQL **663,404 B**）（本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `c669547` | 在 `38ea8dc` 基础上新增 `c669547`（`table.telora` `trait_field_name`/`find_trait_field_idx_for_fid`/`hop_boundary_cols`、`sql_ast.telora` 别名感知嵌套子查询/Raw 裁剪守卫、`sql.telora` `edge_src_boundary_cols`/`resolve_boundary_cols_to_slots`/`resolve_owner_trait_col_with_trait`/`filter_cols_in_node`/`dedup_join_select` 左额外列透传、`daric/query_bind.telora` trait-qualified priority `exists(...)` 收窄、`sql_ast_tests` **22/22**、`review22_join_cert_tests` **3/3**、`sql_opt_oracle` **6,288/6,288**） |
+| `dataseer-ic`（伞仓） | `T27` | 本次提交 | 新增第一等可选 Trait 语法 `?Trait`（`narrow(T1 + ?T2)` / `narrow(?T)`），能力套件首次达成 **163/163**（`05-trait` **6/6**，0 不匹配）；同步修复 `narrow_trait_cols` 槽位解析遮蔽 Bug 并补充 `proof_oracle` 故障注入与 `icloud.sqlite` 实测（本地 `T27` 提交，未推送） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | 本次提交 | 在 `c669547` 基础上新增 `?Trait` 全链路支持（`dari_grammar` 前缀 `?` + 重生成 `daric/src/syntax.telora` + `tree-sitter-dari/grammar.js` + `query_ast`/`surface_lower`/`query_bind` + `PlanNode::NarrowOptional` + `proof::narrow_optional` + `sql.telora` 部分子集 `CASE WHEN`/守卫/缺失列发射 + `resolve_alias_field`/`find_slot*` 优先原始槽位修复） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
 | `vendors/dari` | `T27` | `524954c` | 含 `05c48cc`（Review-20/21）、`524954c`（`codec-descriptors.ts` WeakMap `wrapCodecWithWireDecode`/`unwrapWireDecode`、`telora-model.ts` `decodeScalar` 包装与 `PreparedQuery.columns` 剥离 `wire_decode`、`program.ts` `sealArtifact`/`openArtifact` 持久化往返） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,685,006 B` = `8.28 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.69 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.74 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.03 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,787,555 B` = `8.38 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.80 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.80 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.14 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
 | 套件 | 命令 | 结果 |
 | --- | --- | --- |
-| **稿件可编译与一致性** — `exam/questions` | `check_exam_corpus.mjs`（`dari.compile` / `dari.check` + `icloud.sqlite` `db.prepare()`） | **237/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**，**`PREPARE_MAIN=393/393`**，**`PREPARE_TOTAL=242/242`**，**`PREPARE_ERRS=0`**；`D4-001` 分区核对 `total=547 == sum_per_device(547) + unmatched(0)`；主 SQL `_j*` `LEFT JOIN` **9**、`mainLj=73`、`maxSqlBytes=6,076 B`，总 SQL **663,404 B** = 主 `439,865 B` + `total_sql` `223,539 B`，`WD_PLANS=10`） |
+| **稿件可编译与一致性** — `exam/questions` | `check_exam_corpus.mjs`（`dari.compile` / `dari.check` + `icloud.sqlite` `db.prepare()`） | **237/237 PASS**（parity **237/237**，**`BAD_BALANCE=0`**，**`PREPARE_MAIN=393/393`**，**`PREPARE_TOTAL=242/242`**，**`PREPARE_ERRS=0`**；主 SQL `mainLj=98`、`mainJ=53`、`maxSqlBytes=6,076 B`，总 SQL **663,556 B** = 主 `439,941 B` + `total_sql` `223,615 B`） |
 | **JS `wire_decode` 端到端** | `node vendors/lab-ontology/scripts/test_wire_decode_e2e.mjs` | **6/6 ALL PASS**（#1 `ALL_DEVICES` 纯投影 0 `CASE` + 脏值 `'weird_unmapped_wire' → null` + `sealArtifact`/`openArtifact` 往返；#2 `filter(NetworkSwitch)` 0 `CASE`/0 `UNION ALL`/单臂；#3 `group_by(resource_class)` 保留压缩 `CASE`、无 `wire_decode`、`NULL`+脏值合并为单一 `null` 组；#4 `STORAGE_FAN` 探测；#5 `D1-019` 双向 `via` + `group_by(n)` 0 `CASE` in `sql` & `total_sql`、`wire_decode=String`、精确链路计数与脏值解码；#6 `D1-035` `narrow(WithFan)` + `connect(d->fans)` 3 台风扇及脏值 `999 → null`） |
 | **迁移成员核对** — 25 份 `narrow` 稿件 | `review12_sqlite_verify.mjs` | **25/25 PASS**（`IsManaged` 的 `EntPonElement` 臂均严格限定 `olt`/`onu`、排除 `spl`；纯交换机过滤的 `D5-016` 等已自动剪除死臂） |
-| **证明声音性** — 证明体系 ↔ SQLite 预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,317/1,317 PASS**（**390** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` 38/122、`repr_wire` **19/19**（含多窗口分页拼装与 `total_sql` 核对）、新增 `join_cert` **11/11**（`issued=4,kept=5,pruned=2`，独立 `match_count_sql` 校验）；`coverage=PASS golden=PASS`，**0 失败**） |
-| **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **20/20 CAUGHT**（含新增 `join_cert_issuer_fanout_m2`、`resolve_ref_inner_empty_elide`、`repr_vp_total_fanout_mismatch`） |
+| **证明声音性** — 证明体系 ↔ SQLite 预言机（7 族） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --rebuild` | **1,324/1,324 PASS**（**394** 用例：`fd_join_ref` 104/416、`scalar_chain` 25/100、`bounds_order` 44/176、`measure_fanout` 149/473、`member_barrier` **42/129**（含 `mb/pos/narrow_opt_partial_subset` 与非空操作 `distinct`/`slice`/`group_count` 屏障负例）、`repr_wire` **19/19**、`join_cert` **11/11**（`issued=4,kept=5,pruned=2`）；`coverage=PASS golden=PASS`，**0 失败**） |
+| **证明预言机故障注入自检**（含关键 ID 门槛） | `node vendors/lab-ontology/scripts/oracle_proof_soundness.mjs --self-test` | **21/21 CAUGHT**（含新增 `mb_narrow_opt_leaks_non_trait`） |
 | **优化等价性** — SQL 优化器穷举预言机（10 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **6,288/6,288 PASS**（**1,556** 用例、**745** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，10/10 族均 `fired > 0`，`prune` **311/46/1,244**，`left_join_prune` **19/13/76/76 PASS**，**0 失败**） |
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **8/8 PASS**（含新增 `#8` `D1-002`/`D1-035` 消除与 1:N `LEFT JOIN` 保守保留校验） |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
-| **Review-20/22 & 多级/9 层端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **7/7 PASS**（含强制断言 `cte_iso` `all_q`/`olt_q`/`onu_q` 与 9 层 `r22deep` 直扫/键继承/角色继承/`unionset is_member`） |
-| **`onto` 全量单测（27 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **27/27 套全绿**（`review22_join_cert_tests` **3/3**、`sql_ast_tests` **22/22**、`localized_phase9d_proofs` **14/14**、`repr_cert_tests` **3/3**、`p2_localized_boundaries` **8/8**、`hidden_tie_and_narrow_tests` **12/12**、`inheritance_parity_oracle_tests` **4/4**） |
-| **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs` | **162/163 匹配**（`OK-Acc=101, OK-Rej=61, F-Rej=1, F-Acc=0, BlkQ=0, BlkO=0`；`17-uql length-cases: 10/10`） |
+| **Review-20/22/?Trait & 多级/9 层端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **8/8 PASS**（含新增 #8 `depot.onto` `narrow(Place + ?Regional)`/`narrow(?Regional)`、拒绝 `?` 越界、`PON_SPLITTER -> NULL`、守卫/缺失具体表 SQLite 实跑） |
+| **`onto` 全量单测（27 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **27/27 套全绿**（含 `hidden_tie_and_narrow_tests` **13/13**、新增 `test_optional_trait_narrow_proof_and_sql`） |
+| **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **163/163 匹配**（`OK-Acc=102, OK-Rej=61, F-Rej=0, F-Acc=0, BlkQ=0, BlkO=0`；`05-trait` **6/6**、`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
 | `tests/dari-cases` 评测集 | 内存 `# -> //` 适配旧注释后校验 | **TP=13, TN=29, FP=0, FN=7, Undec=1**（total=50，`FP=0`；`312/bug-R93-pivot-detail-columns.dari` 已通过） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
@@ -47,7 +47,7 @@
 | `02-subset` | 5 | 4 | 1 | 0 | 0 | 0 | 0 |
 | `03-extension` | 5 | 3 | 2 | 0 | 0 | 0 | 0 |
 | `04-unionset` | 5 | 4 | 1 | 0 | 0 | 0 | 0 |
-| `05-trait` | 6 | 3 | 2 | 1 | 0 | 0 | 0 |
+| `05-trait` | 6 | 4 | 2 | 0 | 0 | 0 | 0 |
 | `06-relation` | 8 | 6 | 2 | 0 | 0 | 0 | 0 |
 | `07-dimension` | 5 | 3 | 2 | 0 | 0 | 0 | 0 |
 | `08-measure` | 7 | 4 | 3 | 0 | 0 | 0 | 0 |
@@ -60,14 +60,16 @@
 | `15-tree-types` | 36 | 18 | 18 | 0 | 0 | 0 | 0 |
 | `16-result-metadata` | 26 | 13 | 13 | 0 | 0 | 0 | 0 |
 | `17-uql` | 16 | 14 | 2 | 0 | 0 | 0 | 0 |
-| **TOTAL** | **163** | **101** | **61** | **1** | **0** | **0** | **0** |
+| **TOTAL** | **163** | **102** | **61** | **0** | **0** | **0** | **0** |
 
-说明：`reject span hits=41/61`，`17-uql length-cases: 10/10`。
+说明：`reject span hits=41/61`，`17-uql length-cases: 10/10`，**0 不匹配**。
 
-### 唯一剩余不匹配（1 例）
+### `?Trait` 可选 Trait 窄化已落地（`163/163`）
 
-- **1 例 `F-Rej`（`05-trait/ok-optional.dari`）**：可选 Trait `?` 语法（`narrow(depot::Place + ?depot::Regional)`）暂未开放（`expected expression, found '?'`），按约定保留为待支持项。
-- （注：原 26 例 `[remote-row-bound]` 已保留生产严格 `require_bound=true`，在对应 `.dari` 中补齐显式确定性 `order_by` 与 `fit_to_view()`/`top(10)`；原 `13-null/reject-unknown.dari` 已按当前 3VL 规范——正向等值放行、反向/否定给 Warning——同步更新 `13-null/expected.json`。）
+- **语法与绑定**：`dari_grammar/src/syntax.telora` 新增前缀 `Optional`（`?`）并重生成 `daric/src/syntax.telora`（同步更新 `tree-sitter-dari/grammar.js`）；`daric/src/query_ast.telora` 支持任意位置的 `?Trait`（含独立 `narrow(?T)`）并拒绝 `narrow(...)` 外的 `?`；`surface_lower.telora` 与 `query_bind.telora` 透传 `optional` 并分发至 `proof::narrow_optional`，通过 `narrow_trait_cols` 解析可选 trait 字段（绝不污染 `active_traits`）。
+- **证明与 SQL 发射**：新增 `PlanNode::NarrowOptional((parent_rel, trait_id, added_cols))` 与 `proof::narrow_optional`（完整保留行集/population/arms/subsets/barrier 约束，精确计算 `nullable_slots`/`known_null_slots`）；`onto/src/sql.telora` 在 `unionset_arms_filtered` 与具体表/折叠分支中对部分子集臂（如 `EntPonElement` 的 `olt`/`onu` vs `spl`）与守卫实现生成 `CASE WHEN ... ELSE NULL END`，缺失实现发射 `NULL`。
+- **关键修复**：`r20opt` SQLite E2E 实测捕获当 trait 字段复用已有字段（如 `alarm_ref = id`）时，`resolve_alias_field` / `find_slot*` 折叠取末尾会误返回 `narrow_trait_cols` 槽位；现已让名称查找严格跳过 `narrow_trait_cols`，`proof_context::find_slot` 与 `find_slot_for_alias_fid` 采用两遍优先（优先非 `narrow_trait_cols`，未命中再回退以兼容 `associate_declared_priority`）。
+- **真库实测**：`ic::ALL_DEVICES |> narrow(?ic::IsManaged) |> project({ id: d.device_id, ref: d.primary_alarm_reference }) |> order_by(asc($.id)) |> top(10)` 在 `dist/dari_ic.wasm` 生成 `EntPonElement` `CASE WHEN _b."classification" = 'ne.category.olt' ... WHEN 'ne.category.pon.onu' ... ELSE NULL END` 与 `EntCollaborationElement` `_b."sn"`，在 `icloud.sqlite` 上成功 `prepare` 并返回精确结果。
 
 ## `review-22` 后续：Span 索引与 3 向继承穷举一致性预言机（`ea06903`）
 
