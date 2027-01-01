@@ -7,12 +7,12 @@
 | 维度 / 仓库 | 分支 | 当前提交 | 说明 |
 | --- | --- | --- | --- |
 | `dataseer-ic`（伞仓） | `T27` | 本次提交 | 完成 Review-30 Batch 1–3：必选窄化守卫与单臂事实统一、静态类型化 Trait 映射与能力交集、手算入口等价预言机 + 5/5 故障注入、版本化参考卷与 UQL 审计脚本、固定 Node 热态延迟与稳态 RSS 基准（均本地 `T27` 提交，未推送） |
-| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `39be939` | 含 `?Trait`（`e374b62`）、Review-30 Batch 1–3（`400163c` / `928ad62` / `2419824`）、`dfb8361`（局部化 `single_arm_collapse_allowed`）及 `39be939`（`ontoc` `pack_implementations` 输出 `pred_asts` + 新增 `missed_impl_guard` 真实变异） |
+| 引擎 + 模型 `vendors/lab-ontology` | `T27` | `569ffaf` | 含 `?Trait`（`e374b62`）、Review-30 Batch 1–3（`400163c` / `928ad62` / `2419824`）、`dfb8361`（局部化 `single_arm_collapse_allowed`）、`39be939`（`pred_asts` + `missed_impl_guard`）及 `569ffaf`（收紧 `navigation-base`，拒绝 `x.col->role` / `$.col->role`） |
 | 稿件 `exam` | `T27` | `1eb876f` | 含 `f9f37a5`（`D1-019`、`D2-001`、`D5-041` 修正达 `237/237`）、`1eb876f`（25 份稿件迁移至 `ALL_DEVICES \|> narrow(Trait)`，已逐份核对 `EntPonElement` 等实际 `WHERE` 成员范围） |
 | `vendors/dari` | `T27` | `83584ba` | 含 `524954c`（`wire_decode` 端到端往返）与 `83584ba`（`codec-descriptors.ts`：可空 `wire_decode` 在非空 fallback 之前保留 SQL `NULL`） |
 | `vendors/telora` | `T27` | `5455ff3b` | 修复 `DisplayBool` 模板插值 `LocalTee` 栈泄漏（改用 `LocalSet`），新增 `string_interpolation_bool_executes` |
 
-构建产物：`dist/dari_ic.wasm`（`8,867,103 B` = `8.46 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.89 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.84 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.20 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
+构建产物：`dist/dari_ic.wasm`（`8,867,722 B` = `8.46 MiB`）、`vendors/lab-ontology/dist/capability_runner.wasm`（`7.89 MiB`）、`vendors/lab-ontology/dist/sql_opt_oracle_runner.wasm`（`3.84 MiB`）、`vendors/lab-ontology/dist/proof_oracle_runner.wasm`（`4.20 MiB`）。运行时：`@deepseek-ai/dsh` **`0.4.0-rc.2`**。
 
 ## 测试总览（分列报告：可编译性 / 证明声音性 / 优化等价性）
 
@@ -27,11 +27,11 @@
 | **优化等价性** — SQL 优化器穷举预言机（10 族） | `node vendors/lab-ontology/scripts/oracle_sql_optimizer.mjs --rebuild` | **6,288/6,288 PASS**（**1,556** 用例、**745** 触发改写 `opt!=ref`，4 个对抗 SQLite 库，10/10 族均 `fired > 0`，`prune` **311/46/1,244**，`left_join_prune` **19/13/76/76 PASS**，**0 失败**） |
 | **优化局部证明义务反例**（SQLite 实跑） | `node vendors/lab-ontology/scripts/test_opt_soundness.mjs` | **8/8 PASS**（含新增 `#8` `D1-002`/`D1-035` 消除与 1:N `LEFT JOIN` 保守保留校验） |
 | **Review-12 & 隐藏补键 SQLite 实跑** | `step3_sqlite_verify.mjs` + `review12_sqlite_verify.mjs` | **ALL PASS**（边界并列 `LIMIT 3`、`D2-001` `fan_page`+`total_sql` 零 `__onto_tie_*` 泄漏且无冗余 `device`、`D1-001`/`D5-040` 排除 `SPL`、`include_empty` 过滤后补全 `(Major, 0)`、`order_by(name,id) \|> project(name,ip) \|> fit_to_view()`） |
-| **Review-20/22/?Trait/Review-30 端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **10/10 PASS**（含 #9 2 级子集折叠 + 可选/必选双序、#10 `const`/`using`/`none`/`SUB_A_NONE`/兄弟 `S1-S2`/`wrong_mod`/`bad_span` 切片与可空偏映射 `ELSE NULL` 验证） |
+| **Review-20/22/?Trait/Review-30/nav-base 端到端声音性** | `node vendors/lab-ontology/scripts/test_review20_soundness.mjs` | **11/11 PASS**（含 #11 `connect`/`exists` 拒绝 `x.id->peer` 与 `$.id->peer`，精确 `navigation-base` span） |
 | **`onto` 全量单测（27 套）** | `telora -C vendors/lab-ontology/onto test <suite>` | **27/27 套全绿**（含 `hidden_tie_and_narrow_tests` **17/17** [新增 `test_single_arm_collapse_allowed_localized_flag`]、`p2_localized_boundaries` **8/8**） |
 | **能力套件（17 组 / 163 用例）** | `node vendors/lab-ontology/scripts/run_capability_cases.mjs --rebuild` | **163/163 匹配**（`OK-Acc=102, OK-Rej=61, F-Rej=0, F-Acc=0, BlkQ=0, BlkO=0`；`05-trait` **6/6**、`17-uql length-cases: 10/10`） |
 | **验收器故障注入测试** | `node vendors/lab-ontology/scripts/test_capability_verifier.mjs` | **9+2 PASS**（含双诊断拼装拦截、`hasRuntimeDiag` 拦截、仅长度失败 `computeRunVerdict` 拦截、CLI `--json` 退出码校验） |
-| `tests/dari-cases` 历史评测集 | 内存 `# -> //` 适配旧注释后按前缀核验 | **TOTAL=50**：`ok-*` **11/15**（`FN=4`）、`error-*` **27/28**（`FP=1`：`312/error-67-navigation-base.dari`）、`bug-*/source-*` **5 通过 / 2 拒绝**（废弃字段 `main_resource_domain`），详见下方分类表（与 163 能力套件独立统计） |
+| `tests/dari-cases` 历史评测集 | 内存 `# -> //` 适配旧注释后按前缀核验 | **TOTAL=50**：`ok-*` **11/15**（`FN=4`）、`error-*` **28/28**（**`FP=0`**；`312/error-67-navigation-base.dari` 已按 `navigation-base` 精准拒绝 `$.id`）、`bug-*/source-*` **5 通过 / 2 拒绝**（废弃字段 `main_resource_domain`），详见下方分类表（与 163 能力套件独立统计） |
 | `vendors/dari` 类型检查 | `npm --prefix vendors/dari run typecheck` | **PASS**（`@local/dari-core`、`@local/dari-model`、`@local/dari` 均为 0 error） |
 | `packages/dsh` 类型检查 | `pnpm --dir vendors/dari/packages/dsh run typecheck` | **PASS**（`dsh-plugin-dari`、`dsh-plugin-exam`、`dsh-plugin-dari-client` 3/3 均为 0 error） |
 | `packages/dsh` 打包构建 | `TELORA_HOST_WASM=dist/telora/telora-host.wasm pnpm --dir vendors/dari/packages/dsh run build` | **PASS**（已打包 `dist/dsh-plugin-exam`、`dist/dsh-plugin-dari`、`dist/dsh-plugin-dari-client`） |
@@ -96,7 +96,6 @@
 
 | 分类 | 用例 | 当前表现 | 说明 |
 | --- | --- | --- | --- |
-| **待裁定（FP）** | `312/error-67-navigation-base.dari` | Accepted（`INNER JOIN "PhysicalServerView" ON t0."id" = t1."id"`） | `#312` 历史期望拒绝 `$.id->device`（`navigation-base`）；当前引擎允许对投影列 `$.id` 导航且 SQL 正确，待裁定契约 |
 | **有效契约 / 待确认（FN）** | `312/ok-R83.dari` | `unknown-field: site_name` on `k` | 未先通过关联/Trait 暴露 `site_name` |
 | **有效契约 / 待确认（FN）** | `312/ok-R97a.dari` | `query-viewport: requires explicit deterministic order_by` | 视口要求显式确定性排序 |
 | **有效契约 / 待确认（FN）** | `312/ok-YS049.dari` | `query-identity: exists/not_exists requires matching reviewed semantic identity` | 跨集 `exists` 需要已审阅语义身份 |
@@ -173,7 +172,7 @@
 ## 已知限制与待办
 
 - `pnpm` 由 `mise` 管理（`v12.31.0`）；当前 `rustup` 仅安装 `x86_64-unknown-linux-gnu`（未安装 `wasm32-unknown-unknown`），因此构建 `packages/dsh` 需传入 `TELORA_HOST_WASM=dist/telora/telora-host.wasm` 复用现有宿主 wasm（或执行 `rustup target add wasm32-unknown-unknown` 从源码重编）。
-- `tests/dari-cases` 历史评测集明细见上方分类表（与 163 能力套件独立统计），含 1 个待裁定契约差异 `312/error-67-navigation-base.dari`（`$.id->device` 当前放行并生成合法 JOIN SQL）。
+- `tests/dari-cases` 历史评测集明细见上方分类表（与 163 能力套件独立统计），已达成 **`error-*` 28/28、`FP=0`**（`312/error-67-navigation-base.dari` 已按 `navigation-base` 精准定位 `$.id` 拒绝，`312/ok-67-navigation-base.dari` 通过）。
 - UQL 审计中发现 `onto/src/sql_ast.telora:3585`（及 `pivot.telora:310`、`reference.telora:73`）在 `Uql` 方言下仍输出 `COLLATE BINARY`（`210` 处），需在生产 UQL 环境确认兼容性或按方言门控。
 - 稳态 RSS `488.5 MiB` / 峰值 `489.8 MiB` 虽低于 `500 MiB` 目标，但余量约 `10 MiB`，后续需持续关注内存增长。
 - 伞仓验证脚本：`scripts/check-exam-corpus.mjs`（Sqlite + UQL 审计）与 `scripts/bench-runtime.mjs`（固定 Node 热态延迟 + RSS 基准）已纳入 `dataseer-ic` 版本控制；Review-20/22/`?Trait`/Review-30 端到端断言固化于 `vendors/lab-ontology/scripts/test_review20_soundness.mjs` 与 `vendors/lab-ontology/scripts/oracle_entrypoint_equiv.mjs`。
